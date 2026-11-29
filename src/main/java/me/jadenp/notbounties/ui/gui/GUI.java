@@ -7,6 +7,7 @@ import me.jadenp.notbounties.data.Setter;
 import me.jadenp.notbounties.data.player_data.ImpersistentPlayerData;
 import me.jadenp.notbounties.data.player_data.PlayerData;
 import me.jadenp.notbounties.features.settings.databases.BountySortType;
+import me.jadenp.notbounties.features.settings.databases.Databases;
 import me.jadenp.notbounties.features.settings.display.BountyHunt;
 import me.jadenp.notbounties.features.settings.immunity.ImmunityManager;
 import me.jadenp.notbounties.features.settings.money.ExcludedItemException;
@@ -709,7 +710,7 @@ public class GUI implements Listener {
                 .replace("%notbounties_total_pages%", (maxPage + ""));
         if (addPage)
             title = title + " " + page;
-        return Messages.parse(title, MessageContext.builder().withPrefix(false).receiver(viewer).build());
+        return Messages.parse(title, MessageContext.builder().withPrefix(false).receiver(viewer).build()).join();
     }
 
     public static int estimateMaxPage(String type, Player viewer, int numPlayerSlots, List<DisplayItem> displayItems, Object[] data) {
@@ -727,7 +728,7 @@ public class GUI implements Listener {
                 maxPage = 1;
             }
         } else if (type.equals("bounty-gui")) {
-            int numBounties = BountyManager.getAllBounties(-1).size();
+            int numBounties = DataManager.getActiveBountyNames().size();
             int playerSlots = Math.max(numPlayerSlots, 1);
             maxPage = (int) ((double) numBounties / playerSlots);
             if (numBounties % playerSlots != 0) {
@@ -831,15 +832,11 @@ public class GUI implements Listener {
                 if (shutdown) {
                     // plugin is shutting down, add to refund
                     for (ItemStack[] items : allItems) {
-                        List<ItemStack> addedItems = Arrays.stream(items).filter(Objects::nonNull).toList();
-                        if (!addedItems.isEmpty())
-                            BountyManager.refundPlayer(player.getUniqueId(), 0, addedItems, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-gui-shutdown"), player));
+                        refindGUIShutdown(player, items);
                     }
 
                     // add current items (maybe empty)
-                    List<ItemStack> addedItems = Arrays.stream(currentContents).filter(Objects::nonNull).toList();
-                    if (!addedItems.isEmpty())
-                        BountyManager.refundPlayer(player.getUniqueId(), 0, addedItems, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-gui-shutdown"), player));
+                    refindGUIShutdown(player, currentContents);
                 } else {
                     // can give items
                     for (ItemStack[] items : allItems) {
@@ -857,10 +854,17 @@ public class GUI implements Listener {
         }
     }
 
+    private static void refindGUIShutdown(Player player, ItemStack[] items) {
+        List<ItemStack> addedItems = Arrays.stream(items).filter(Objects::nonNull).toList();
+        if (!addedItems.isEmpty())
+            Messages.parse(LanguageOptions.getMessage("refund-reason-gui-shutdown"), MessageContext.builder().withPrefix(false).receiver(player).build()).thenAccept(message -> BountyManager.refundPlayer(player.getUniqueId(), 0, addedItems, message));
+    }
+
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
             if (!playerInfo.containsKey(event.getWhoClicked().getUniqueId())) // check if they are in a NotBounties GUI
                 return;
+            // TODO: some actions may need to be run async. Block any additional gui clicks until the first is completed or times out.
 
             PlayerGUInfo info = playerInfo.get(event.getWhoClicked().getUniqueId());
             GUIOptions gui = getGUI(info.guiType());
