@@ -75,12 +75,12 @@ import static me.jadenp.notbounties.features.LanguageOptions.*;
  * fast database option to use directly instead of an update interval
  * Multiple proxy databases
  * 1.21.6 dialog
- * Option to send api request when setting a bounty on offline player
+ * Option to send api request when setting a bounty on offline player ?
  * bounty hunt option to split the bounty between participants
  * Bounty broadcast and other messages over proxy/redis
- * Reload skins after a configurable time
+ * Reload skins after a configurable time -
  * Do sorting of stats asynchronously before displaying for the player.
- * EconomyShopGUI hook
+ * EconomyShopGUI hook =
  * bounty hunt end admin command
  * last seen placeholder
  * message system in database. -> can force bounties to be updated

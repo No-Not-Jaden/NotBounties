@@ -47,6 +47,10 @@ public class DataManager {
     private static final long NETWORK_PLAYERS_REFRESH_INTERVAL_MS = 10000;
     private static long lastNetworkPlayersRefresh = 0;
     private static final Map<UUID, String> networkPlayers = new HashMap<>();
+    /**
+     * The UUIDs and names of players that have bounties on them.
+     * Updates lazily.
+     */
     private static final Map<UUID, String> activeBountyNames =  new ConcurrentHashMap<>();
     private static long lastBountyNameRequest = 0;
     private static final long BOUNTY_NAME_REQUEST_INTERVAL_MS = 30000;

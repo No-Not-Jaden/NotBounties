@@ -8,6 +8,7 @@ import me.jadenp.notbounties.utils.DataManager;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.regex.Matcher;
@@ -86,7 +87,7 @@ public class BountyExpire {
         return getExpireTime(compareTime, bounty, setter.getUuid().equals(DataManager.GLOBAL_SERVER_ID));
     }
 
-    public static long getLowestExpireTime(Bounty bounty) {
+    public static long getLowestExpireTime(@Nullable Bounty bounty) {
         if (bounty == null)
             return 0;
         if (bounty.getSetters().isEmpty()) {
@@ -101,7 +102,7 @@ public class BountyExpire {
         return lowestTime;
     }
 
-    public static long getHighestExpireTime(Bounty bounty) {
+    public static long getHighestExpireTime(@Nullable Bounty bounty) {
         if (bounty == null)
             return 0;
         if (bounty.getSetters().isEmpty()) {

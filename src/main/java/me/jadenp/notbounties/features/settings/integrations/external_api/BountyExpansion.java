@@ -1,12 +1,14 @@
 package me.jadenp.notbounties.features.settings.integrations.external_api;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import me.jadenp.notbounties.data.Bounty;
 import me.jadenp.notbounties.Leaderboard;
 import me.jadenp.notbounties.NotBounties;
-import me.jadenp.notbounties.data.Setter;
 import me.jadenp.notbounties.data.player_data.ImpersistentPlayerData;
-import me.jadenp.notbounties.features.BountyExpire;
+import me.jadenp.notbounties.data.player_data.PlayerData;
+import me.jadenp.notbounties.features.*;
 import me.jadenp.notbounties.ui.gui.GUI;
 import me.jadenp.notbounties.utils.DataManager;
 import me.jadenp.notbounties.utils.LoggedPlayers;
@@ -14,19 +16,46 @@ import me.jadenp.notbounties.features.challenges.ChallengeManager;
 import me.jadenp.notbounties.features.settings.display.WantedTags;
 import me.jadenp.notbounties.features.settings.auto_bounties.TimedBounties;
 import me.jadenp.notbounties.features.settings.databases.BountySortType;
-import me.jadenp.notbounties.utils.BountyManager;
-import me.jadenp.notbounties.features.LanguageOptions;
-import me.jadenp.notbounties.features.MessageContext;
-import me.jadenp.notbounties.features.Messages;
 import me.jadenp.notbounties.features.settings.money.NumberFormatting;
 import me.jadenp.notbounties.data.Whitelist;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.NonNull;
 
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 public class BountyExpansion extends PlaceholderExpansion {
+
+    private final Cache<PlaceholderCacheKey, String> placeholderCache = CacheBuilder.newBuilder()
+            .expireAfterWrite(1, TimeUnit.SECONDS)
+            .maximumSize(1000)
+            .build();
+
+    private enum PlaceholderFormat {
+        DEFAULT(""),
+        FULL("_full"),
+        FORMATTED("_formatted"),
+        VALUE("_value"),
+        NAME("_name"),
+        RANK("_rank"),
+        DISPLAY_NAME("_displayname"),
+        MIN_EXPIRE("_min_expire"),
+        MAX_EXPIRE("_max_expire"),
+        SEEN("_seen");
+
+        private final String suffix;
+
+        PlaceholderFormat(String suffix) {
+            this.suffix = suffix;
+        }
+
+        public String getSuffix() {
+            return suffix;
+        }
+    }
 
     @Override
     public @NotNull String getAuthor() {
@@ -49,13 +78,13 @@ public class BountyExpansion extends PlaceholderExpansion {
     }
 
     /**
-     * Add "_formatted" to the end to add the currency prefix and suffix
-     * Add "_full" to the end of leaderboard to add what the stat is about
-     * Add "_value" to the end of leaderboard to get the raw value
-     * Add "_name" to the end of top placeholder to get the name of the player in that position
-     * Add "_displayname" to the end of top placeholder to get the display name of the player in that position
-     * Add "_min_expire" to the end of top placeholder to get the lowest expire time of the bounty in that position
-     * Add "_max_expire" to the end of top placeholder to get the highest expire time of the bounty in that position
+     * Add "_formatted" to the end to add the currency prefix and suffix.
+     * Add "_full" to the end of leaderboard to add what the stat is about.
+     * Add "_value" to the end of leaderboard to get the raw value.
+     * Add "_name" to the end of top placeholder to get the name of the player in that position.
+     * Add "_displayname" to the end of top placeholder to get the display name of the player in that position.
+     * Add "_min_expire" to the end of top placeholder to get the lowest expiry time of the bounty in that position.
+     * Add "_max_expire" to the end of top placeholder to get the highest expiry time of the bounty in that position.
      * <p>%notbounties_bounty%</p>
      * <p>%notbounties_bounty_rank%</p>
      * <p>%notbounties_total%</p>
@@ -79,65 +108,207 @@ public class BountyExpansion extends PlaceholderExpansion {
      */
 
     @Override
-    public String onRequest(OfflinePlayer player, String params){
+    public String onRequest(OfflinePlayer player, @NonNull String params) {
+        String special = parseSpecialPlaceholder(player, params);
+
+        if (special != null) {
+            return special;
+        }
+
+        ParsedPlaceholder parsed = parsePlaceholder(params);
+
+        if (parsed == null) {
+            return null;
+        }
+
+        if (parsed.base.equals("bounty")) {
+            return parseBounty(player, parsed, params);
+        }
+
+        // what remains now should only be leaderboards in base
+
+        return parseLeaderboard(player, parsed, params);
+    }
+
+    private String getCachedOrCompute(UUID uuid, String params, Supplier<String> supplier) {
+        PlaceholderCacheKey key = new PlaceholderCacheKey(uuid, params.toLowerCase(Locale.ROOT));
+        String cached = placeholderCache.getIfPresent(key);
+        if (cached != null) {
+            return cached;
+        }
+        String result = supplier.get();
+        if (result != null) {
+            placeholderCache.put(key, result);
+        }
+        return result;
+    }
+
+    private String parseLeaderboard(OfflinePlayer player, ParsedPlaceholder parsed, String params) {
+        if (!parsed.isTop() && player == null)
+            return "";
+        UUID cacheUuid = parsed.isTop() ? null : player.getUniqueId();
+        return getCachedOrCompute(cacheUuid, params, () -> {
+            Leaderboard leaderboard;
+            try {
+                leaderboard = Leaderboard.valueOf(parsed.base.toUpperCase());
+            } catch (IllegalArgumentException e) {
+                leaderboard = Leaderboard.CURRENT;
+            }
+
+            UUID uuid;
+            double amount;
+            OfflinePlayer parser;
+
+            if (parsed.isTop()) {
+                Map<UUID, Double> stat = leaderboard.getTop(parsed.rank - 1, 1).join();
+                if (stat.isEmpty())
+                    return "";
+                Map.Entry<UUID, Double> entry = stat.entrySet().iterator().next();
+                uuid = entry.getKey();
+                amount = entry.getValue();
+                parser = Bukkit.getOfflinePlayer(uuid);
+            } else {
+                uuid = player.getUniqueId();
+                amount = 0;
+                parser = player;
+            }
+
+            return switch (parsed.format) {
+                case FULL -> Messages.parse(leaderboard.getStatMsg(true).replace("{amount}", (leaderboard.getFormattedStat(uuid).join())), MessageContext.builder().withPrefix(false).receiver(parser).build()).join();
+                case FORMATTED -> Messages.parse(leaderboard.getFormattedStat(uuid).join(), MessageContext.builder().withPrefix(false).receiver(parser).build()).join();
+                case VALUE -> NumberFormatting.getValue(leaderboard.getStat(uuid).join());
+                case NAME -> LoggedPlayers.getPlayerName(parser);
+                case DISPLAY_NAME -> LoggedPlayers.getDisplayName(parser);
+                case RANK -> {
+                    if (parsed.isTop()) yield NumberFormatting.formatNumber(parsed.rank);
+                    yield NumberFormatting.formatNumber(leaderboard.getRank(uuid).join());
+                }
+                case MIN_EXPIRE -> LocalTime.formatTime(BountyExpire.getLowestExpireTime(DataManager.getBountyAsync(uuid).join()), LocalTime.TimeFormat.RELATIVE);
+                case MAX_EXPIRE -> LocalTime.formatTime(BountyExpire.getHighestExpireTime(DataManager.getBountyAsync(uuid).join()), LocalTime.TimeFormat.RELATIVE);
+                case SEEN -> {
+                    PlayerData playerData = DataManager.getPlayerDataAsync(uuid).join();
+                    yield LocalTime.formatTime(System.currentTimeMillis() - playerData.getLastSeen(), LocalTime.TimeFormat.RELATIVE);
+                }
+                default -> {
+                    if (parsed.isTop()) {
+                        yield Leaderboard.parseBountyTopString(parsed.rank, LoggedPlayers.getPlayerName(parser), amount, leaderboard.isMoney(), parser);
+                    } else {
+                        yield NumberFormatting.formatNumber(leaderboard.getStat(player.getUniqueId()).join());
+                    }
+                }
+            };
+        });
+    }
+
+    private String parseBounty(OfflinePlayer player, ParsedPlaceholder parsed, String params) {
+        if (player == null)
+            return "";
+        return getCachedOrCompute(player.getUniqueId(), params, () -> switch (parsed.format) {
+            case RANK -> {
+                long rank = DataManager.getBountyRank(player.getUniqueId(), BountySortType.HIGHEST).join();
+                if (rank == -1)
+                    yield Messages.parse(LanguageOptions.getMessage("unranked"), MessageContext.builder().withPrefix(false).receiver(player).build()).join();
+                yield NumberFormatting.formatNumber(rank);
+            }
+            case FORMATTED -> {
+                Bounty bounty = DataManager.getBountyAsync(player.getUniqueId()).join();
+                double amount = bounty != null ? bounty.getTotalDisplayBounty() : 0;
+                yield LanguageOptions.color
+                        (NumberFormatting.getCurrencyPrefix()
+                        + NumberFormatting.formatNumber(amount)
+                        + NumberFormatting.getCurrencySuffix());
+            }
+            case NAME -> LoggedPlayers.getPlayerName(player.getUniqueId());
+            case DISPLAY_NAME -> LoggedPlayers.getDisplayName(player.getUniqueId());
+            case MIN_EXPIRE -> {
+                Bounty bounty = DataManager.getBountyAsync(player.getUniqueId()).join();
+                yield LocalTime.formatTime(BountyExpire.getLowestExpireTime(bounty), LocalTime.TimeFormat.RELATIVE);
+            }
+            case MAX_EXPIRE -> {
+                Bounty bounty = DataManager.getBountyAsync(player.getUniqueId()).join();
+                yield LocalTime.formatTime(BountyExpire.getHighestExpireTime(bounty), LocalTime.TimeFormat.RELATIVE);
+            }
+            case SEEN -> {
+                PlayerData playerData = DataManager.getPlayerDataAsync(player.getUniqueId()).join();
+                yield LocalTime.formatTime(System.currentTimeMillis() - playerData.getLastSeen(), LocalTime.TimeFormat.RELATIVE);
+            }
+            default -> {
+                Bounty bounty = DataManager.getBountyAsync(player.getUniqueId()).join();
+                double amount = bounty != null ? bounty.getTotalDisplayBounty() : 0;
+                yield NumberFormatting.getValue(amount);
+            }
+        });
+    }
+
+    public String parseSpecialPlaceholder(OfflinePlayer player, String params) {
         if (params.equalsIgnoreCase("current_page")) {
-            if (GUI.playerInfo.containsKey(player.getUniqueId())) {
+            if (player != null && GUI.playerInfo.containsKey(player.getUniqueId())) {
                 return GUI.playerInfo.get(player.getUniqueId()).page() + "";
             }
             return "";
         }
         if (params.equalsIgnoreCase("total_pages")) {
-            if (GUI.playerInfo.containsKey(player.getUniqueId())) {
+            if (player != null && GUI.playerInfo.containsKey(player.getUniqueId())) {
                 return GUI.playerInfo.get(player.getUniqueId()).maxPage() + "";
             }
             return "";
         }
         if (params.equalsIgnoreCase("timed_bounty")) {
-            if (BountyManager.hasBounty(player.getUniqueId()) && TimedBounties.isMaxed(Objects.requireNonNull(BountyManager.getBounty(player.getUniqueId())).getTotalDisplayBounty()))
-                // maxed out, cant get any higher
+            if (player == null)
                 return "";
-            long next = TimedBounties.getUntilNextBounty(player.getUniqueId());
-            if (next == -1)
-                return "";
-            return LocalTime.formatTime(next, LocalTime.TimeFormat.RELATIVE);
+            return getCachedOrCompute(player.getUniqueId(), params, () -> {
+                Bounty bounty = DataManager.getBountyAsync(player.getUniqueId()).join();
+                if (bounty != null && TimedBounties.isMaxed(bounty.getTotalDisplayBounty()))
+                    // maxed out, cant get any higher
+                    return "";
+                long next = TimedBounties.getUntilNextBounty(player.getUniqueId());
+                if (next == -1)
+                    return "";
+                return LocalTime.formatTime(next, LocalTime.TimeFormat.RELATIVE);
+            });
         }
         if (params.equalsIgnoreCase("wanted")) {
-            Bounty bounty = BountyManager.getBounty(player.getUniqueId());
-            if (bounty == null)
+            if (player == null)
                 return "";
-            return WantedTags.getWantedDisplayText(player);
+            return getCachedOrCompute(player.getUniqueId(), params, () -> {
+                Bounty bounty = DataManager.getBountyAsync(player.getUniqueId()).join();
+                if (bounty == null)
+                    return "";
+                return WantedTags.getWantedDisplayText(player);
+            });
         }
-        if (params.startsWith("bounty")){
-            Bounty bounty = BountyManager.getBounty(player.getUniqueId());
-            if (bounty != null){
-                if (params.endsWith("_rank")) {
-                    return DataManager.getBountyRank(player.getUniqueId(), BountySortType.HIGHEST).join() + "";
-                }
-                if (params.endsWith("_formatted"))
-                    return LanguageOptions.color(NumberFormatting.getCurrencyPrefix() + NumberFormatting.formatNumber(bounty.getTotalDisplayBounty()) + NumberFormatting.getCurrencySuffix());
-                if (params.endsWith("_name"))
-                    return bounty.getName();
-                if (params.endsWith("_displayname"))
-                    return LoggedPlayers.getDisplayName(player);
-                if (params.endsWith("_min_expire"))
-                    return LocalTime.formatTime(BountyExpire.getLowestExpireTime(bounty), LocalTime.TimeFormat.RELATIVE);
-                if (params.endsWith("_max_expire"))
-                    return LocalTime.formatTime(BountyExpire.getHighestExpireTime(bounty), LocalTime.TimeFormat.RELATIVE);
-                return NumberFormatting.getValue(bounty.getTotalDisplayBounty());
+
+        if (params.startsWith("total")) {
+            if (params.startsWith("total_unique")) {
+                // notbounties_total_unique
+                return getCachedOrCompute(null, "total_unique", () ->
+                        NumberFormatting.formatNumber(ConfigOptions.getDatabases().getConfiguredDatabases().getFirst().getNumUniqueBountiesAsync().join()));
+            } else {
+                // notbounties_total
+                return getCachedOrCompute(null, "total", () ->
+                        NumberFormatting.formatNumber(ConfigOptions.getDatabases().getConfiguredDatabases().getFirst().getNumBountiesAsync().join()));
             }
-            return "0";
         }
+
         if (params.startsWith("sort")){
             if (params.equalsIgnoreCase("sort")) {
+                if (player == null)
+                    return "";
                 return GUI.getActiveSortType(player.getUniqueId()) + "";
             }
             if (params.startsWith("sort_name")) {
-                if (params.equalsIgnoreCase("sort_name")) {
-                    return Messages.parse(GUI.getActiveSortTypeName(player.getUniqueId()), MessageContext.builder().withPrefix(false).receiver(player).build()).join();
-                }
-                String guiName = params.substring(9);
-                return Messages.parse(GUI.parseSortType(guiName, ImpersistentPlayerData.get(player.getUniqueId()).getGUISortType(guiName)), MessageContext.builder().withPrefix(false).receiver(player).build()).join();
+                if (player == null)
+                    return "";
+                return getCachedOrCompute(player.getUniqueId(), params, () -> {
+                    if (params.equalsIgnoreCase("sort_name")) {
+                        return Messages.parse(GUI.getActiveSortTypeName(player.getUniqueId()), MessageContext.builder().withPrefix(false).receiver(player).build()).join();
+                    }
+                    String guiName = params.substring(9);
+                    return Messages.parse(GUI.parseSortType(guiName, ImpersistentPlayerData.get(player.getUniqueId()).getGUISortType(guiName)), MessageContext.builder().withPrefix(false).receiver(player).build()).join();
+                });
             } else {
+                if (player == null)
+                    return "";
                 String guiName = params.substring(5);
                 return ImpersistentPlayerData.get(player.getUniqueId()).getGUISortType(guiName) + "";
             }
@@ -145,170 +316,91 @@ public class BountyExpansion extends PlaceholderExpansion {
         if (params.startsWith("challenge")) {
             if (params.length() < 11)
                 return ChallengeManager.getTimeLeft();
-            params = params.substring(10);
-            if (params.equalsIgnoreCase("time"))
+            String challengeParam = params.substring(10);
+            if (challengeParam.equalsIgnoreCase("time"))
                 return ChallengeManager.getTimeLeft();
             try {
-                int index = (int) NumberFormatting.tryParse(params);
+                int index = (int) NumberFormatting.tryParse(challengeParam);
                 return ChallengeManager.getChallengeTitle(player, index);
             } catch (NumberFormatException e) {
                 return "Placeholder Error";
             }
         }
-        if (params.startsWith("total")) {
-             if (params.startsWith("total_unique")) {
-                 // notbounties_total_unique
-                List<Bounty> bounties = BountyManager.getAllBounties(-1);
-                Set<UUID> counted = new HashSet<>();
-                for (Bounty bounty : bounties) {
-                    for (Setter setter : bounty.getSetters()) {
-                        counted.add(setter.getUuid());
-                    }
-                }
-                return NumberFormatting.formatNumber(counted.size());
-            } else {
-                 // notbounties_total
-                int bounties = BountyManager.getAllBounties(-1).size();
-                return NumberFormatting.formatNumber(bounties);
-            }
-        }
-
-        if (params.equalsIgnoreCase("bounties_claimed")){
-            return String.valueOf(Leaderboard.KILLS.getStat(player.getUniqueId()));
-        }
-
-        if (params.equalsIgnoreCase("bounties_set")){
-            return String.valueOf(Leaderboard.SET.getStat(player.getUniqueId()));
-        }
-
-        if (params.equalsIgnoreCase("bounties_received")){
-            return String.valueOf(Leaderboard.DEATHS.getStat(player.getUniqueId()));
-        }
-
-        if (params.equalsIgnoreCase("immunity_spent")){
-            return String.valueOf(Leaderboard.IMMUNITY.getStat(player.getUniqueId()));
-        }
-
-        if (params.equalsIgnoreCase("all_time_bounty")){
-            return String.valueOf(Leaderboard.ALL.getStat(player.getUniqueId()));
-        }
-
-        if (params.equalsIgnoreCase("currency_gained")){
-            return String.valueOf(Leaderboard.CLAIMED.getStat(player.getUniqueId()));
-        }
 
         if (params.equalsIgnoreCase("notification")) {
-            return DataManager.getPlayerData(player.getUniqueId()).getBroadcastSettings() + "";
+            if (player == null)
+                return "";
+            return getCachedOrCompute(player.getUniqueId(), params, () ->
+                    DataManager.getPlayerDataAsync(player.getUniqueId()).join().getBroadcastSettings() + "");
         }
 
         if (params.equalsIgnoreCase("mode")) {
-            Whitelist whitelist = DataManager.getPlayerData(player.getUniqueId()).getWhitelist();
-            return whitelist.isBlacklist() ? "Blacklist" : "Whitelist";
-        }
-
-        int ending = 0;
-        if (params.endsWith("_full")) {
-            ending = 1;
-            params = params.substring(0,params.lastIndexOf("_"));
-        }
-        if (params.endsWith("_formatted")) {
-            ending = 2;
-            params = params.substring(0,params.lastIndexOf("_"));
-        }
-        if (params.endsWith("_value")) {
-            ending = 3;
-            params = params.substring(0,params.lastIndexOf("_"));
-        }
-        if (params.endsWith("_name")) {
-            ending = 4;
-            params = params.substring(0,params.lastIndexOf("_"));
-        }
-        if (params.endsWith("_rank")) {
-            ending = 5;
-            params = params.substring(0,params.lastIndexOf("_"));
-        }
-        if (params.endsWith("_displayname")) {
-            ending = 6;
-            params = params.substring(0,params.lastIndexOf("_"));
-        }
-        if (params.endsWith("_min_expire")) {
-            ending = 7;
-            params = params.substring(0,params.lastIndexOf("_"));
-            params = params.substring(0,params.lastIndexOf("_"));
-        }
-        if (params.endsWith("_max_expire")) {
-            ending = 8;
-            params = params.substring(0,params.lastIndexOf("_"));
-            params = params.substring(0,params.lastIndexOf("_"));
-        }
-        if (params.startsWith("top_")) {
-            params = params.substring(4);
-            int rank;
-            try {
-                if (params.contains("_"))
-                    rank = Integer.parseInt(params.substring(0,params.indexOf("_")));
-                else
-                    rank = Integer.parseInt(params);
-            } catch (NumberFormatException ignored) {
-                rank = 0;
-            }
-            if (rank < 1)
-                rank = 1;
-            Leaderboard leaderboard;
-            if (!params.contains("_")) {
-                leaderboard = Leaderboard.CURRENT;
-            } else {
-                params = params.substring(params.indexOf("_") + 1);
-                try {
-                    leaderboard = Leaderboard.valueOf(params.toUpperCase());
-                } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
-                    return null;
-                }
-            }
-            // TODO: Review these synchronous joins in placeholder path; they currently preserve legacy immediate-return behavior.
-            Map<UUID, Double> stat = leaderboard.getTop(rank - 1, 1).join();
-            if (stat.isEmpty())
-                return "...";
-            boolean useCurrency = leaderboard == Leaderboard.IMMUNITY || leaderboard == Leaderboard.CLAIMED || leaderboard == Leaderboard.ALL || leaderboard == Leaderboard.CURRENT;
-            Map.Entry<UUID, Double> entry = stat.entrySet().iterator().next();
-            double amount = entry.getValue();
-            UUID uuid1 = entry.getKey();
-            String name = LoggedPlayers.getPlayerName(uuid1);
-            OfflinePlayer p = Bukkit.getOfflinePlayer(uuid1);
-            if (ending == 1)
-                return Messages.parse(leaderboard.getStatMsg(true).replace("{amount}", (leaderboard.getFormattedStat(uuid1).join())), MessageContext.builder().withPrefix(false).receiver(p).build()).join();
-            if (ending == 2)
-                return Messages.parse(leaderboard.getFormattedStat(uuid1).join(), MessageContext.builder().withPrefix(false).receiver(p).build()).join();
-            if (ending == 3)
-                return NumberFormatting.getValue(leaderboard.getStat(uuid1).join());
-            if (ending == 4) return name;
-            if (ending == 5) return NumberFormatting.formatNumber(leaderboard.getRank(uuid1).join());
-            if (ending == 6) return LoggedPlayers.getDisplayName(p);
-            if (ending == 7) return LocalTime.formatTime(BountyExpire.getLowestExpireTime(BountyManager.getBounty(uuid1)), LocalTime.TimeFormat.RELATIVE);
-            if (ending == 8) return LocalTime.formatTime(BountyExpire.getHighestExpireTime(BountyManager.getBounty(uuid1)), LocalTime.TimeFormat.RELATIVE);
-            return Leaderboard.parseBountyTopString(rank, name, amount, useCurrency, p);
-        }
-
-        String value = params.contains("_") ? params.substring(0, params.indexOf("_")) : params;
-
-        try {
-            Leaderboard leaderboard = Leaderboard.valueOf(value.toUpperCase());
-            if (ending == 1)
-                return Messages.parse(leaderboard.getStatMsg(true).replace("{amount}", (leaderboard.getFormattedStat(player.getUniqueId()).join())), MessageContext.builder().withPrefix(false).receiver(player).build()).join();
-            if (ending == 2)
-                return Messages.parse(leaderboard.getFormattedStat(player.getUniqueId()).join(), MessageContext.builder().withPrefix(false).receiver(player).build()).join();
-            if (ending == 3)
-                return NumberFormatting.getValue(leaderboard.getStat(player.getUniqueId()).join());
-            if (ending == 4)
-                return LoggedPlayers.getPlayerName(player.getUniqueId());
-            if (ending == 5) return NumberFormatting.formatNumber(leaderboard.getRank(player.getUniqueId()).join());
-            if (ending == 6) return LoggedPlayers.getDisplayName(player);
-            return NumberFormatting.formatNumber(leaderboard.getStat(player.getUniqueId()).join());
-        } catch (IllegalArgumentException ignored){
-            // not a valid leaderboard
+            if (player == null)
+                return "";
+            return getCachedOrCompute(player.getUniqueId(), params, () -> {
+                Whitelist whitelist = DataManager.getPlayerDataAsync(player.getUniqueId()).join().getWhitelist();
+                return whitelist.isBlacklist() ? "Blacklist" : "Whitelist";
+            });
         }
 
         return null;
     }
+
+
+    private ParsedPlaceholder parsePlaceholder(String params) {
+
+        ExtractedFormat extractedFormat = extractFormat(params.toLowerCase(Locale.ROOT));
+
+        int rank = 0;
+
+        String base = extractedFormat.base;
+
+        if (base.startsWith("top_")) {
+            String remainder = base.substring(4);
+            int separator = remainder.indexOf('_');
+
+            String rankString = separator == -1 ? remainder : remainder.substring(0, separator);
+
+            try {
+                rank = Math.max(1, Integer.parseInt(rankString));
+            } catch (NumberFormatException e) {
+                return null;
+            }
+
+            base = separator == -1
+                    ? "current"
+                    : remainder.substring(separator + 1);
+        }
+
+        return new ParsedPlaceholder(base, extractedFormat.format, rank);
+    }
+
+    private static ExtractedFormat extractFormat(String params) {
+        for (PlaceholderFormat format : PlaceholderFormat.values()) {
+            String suffix = format.getSuffix();
+
+            if (!suffix.isEmpty() && params.endsWith(suffix)) {
+                return new ExtractedFormat(
+                        params.substring(0, params.length() - suffix.length()),
+                        format
+                );
+            }
+        }
+
+        return new ExtractedFormat(
+                params,
+                PlaceholderFormat.DEFAULT
+        );
+    }
+
+    private record ExtractedFormat(String base, PlaceholderFormat format) {}
+
+    private record ParsedPlaceholder(String base, PlaceholderFormat format, int rank) {
+        public boolean isTop() {
+            return rank > 0;
+        }
+    }
+
+    private record PlaceholderCacheKey(UUID uuid, String params) {}
 
 }
