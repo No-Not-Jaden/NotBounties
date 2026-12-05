@@ -144,6 +144,34 @@ public abstract class BountyPosterProvider implements SkinManager.SkinUpdateList
     }
 
     /**
+     * Draws the text on the canvas.
+     * @param graphics The graphics to draw the text with.
+     * @param width The width of the available space for the text.
+     * @param y The y position of the text.
+     * @param text The text to draw.
+     * @param largestFontSize The largest font size to use.
+     * @param bold Whether the text should be bold.
+     * @param image The image to draw the text on.
+     */
+    private void drawText(Graphics2D graphics, int width, int y, String text, float largestFontSize, boolean bold, BufferedImage image) {
+        graphics.setFont(BountyMap.getPlayerFont(largestFontSize, bold));
+        if (BackupFontManager.isUsingTraditionalFont()) {
+            try {
+                int x = width - setBiggestFontSize(graphics, text, bold, largestFontSize) / 2;
+                drawColors(text, graphics, x, y);
+            } catch (Throwable throwable) {
+                // this usually happens when the server doesn't have a font configuration, or doesn't have access to it.
+                BackupFontManager.loadBackupFonts();
+                int x = width - BackupFontManager.getNameLine().getWidth(text) / 2;
+                BackupFontManager.getNameLine().drawText(image, x, y, text);
+            }
+        } else {
+            int x = width - BackupFontManager.getNameLine().getWidth(text) / 2;
+            BackupFontManager.getNameLine().drawText(image, x, y, text);
+        }
+    }
+
+    /**
      * Render the background of the poster. The background is the bounty poster template with the player's name.
      * @param name Name of the player.
      */
@@ -156,29 +184,15 @@ public abstract class BountyPosterProvider implements SkinManager.SkinUpdateList
 
         // center of text is y112
         // head display ends at y95
-        float fontSize = MAX_FONT_SIZE;
-        graphics.setFont(BountyMap.getPlayerFont(fontSize, true));
+
         String displayName = BountyMap.getNameLine().replace("{name}", name);
 
         if (ConfigOptions.getIntegrations().isPapiEnabled())
             displayName = new PlaceholderAPIClass().parse(player, displayName);
         displayName = ChatColor.translateAlternateColorCodes('&', displayName);
         int y = BountyMap.isDisplayReward() ? 112 : 120;
-        if (BackupFontManager.isUsingTraditionalFont()) {
-            try {
-                int x = 64 - setBiggestFontSize(graphics, displayName, true, fontSize) / 2;
-                drawColors(displayName, graphics, x, y);
-            } catch (Throwable throwable) {
-                // this usually happens when the server doesn't have a font configuration, or doesn't have access to it.
-                BackupFontManager.loadBackupFonts();
-                int x = 64 - BackupFontManager.getNameLine().getWidth(displayName) / 2;
-                BackupFontManager.getNameLine().drawText(background, x, y, displayName);
-            }
-        } else {
-            int x = 64 - BackupFontManager.getNameLine().getWidth(displayName) / 2;
-            BackupFontManager.getNameLine().drawText(background, x, y, displayName);
-        }
-
+        // width 64
+        drawText(graphics, 64, y, displayName, MAX_FONT_SIZE, true, background);
         graphics.dispose();
 
         File imageFile = new File(BountyMap.getPosterDirectory() + File.separator + name.toLowerCase() + " background.png");
@@ -273,21 +287,11 @@ public abstract class BountyPosterProvider implements SkinManager.SkinUpdateList
         rewardText = LanguageOptions.parse(rewardText, player);
         rewardText = ChatColor.translateAlternateColorCodes('&', rewardText);
 
+        graphics.setFont(BountyMap.getPlayerFont(MAX_FONT_SIZE, true));
+
 
         int y = 12;
-        if (BackupFontManager.isUsingTraditionalFont()) {
-            try {
-                int x = 64 - setBiggestFontSize(graphics, rewardText, false, REWARD_FONT_SIZE) / 2;
-                drawColors(rewardText, graphics, x, y);
-            } catch (Throwable throwable) {
-                BackupFontManager.loadBackupFonts();
-                int x = 64 - BackupFontManager.getRewardLine().getWidth(rewardText) / 2;
-                BackupFontManager.getRewardLine().drawText(reward, x, y, rewardText);
-            }
-        } else {
-            int x = 64 - BackupFontManager.getRewardLine().getWidth(rewardText) / 2;
-            BackupFontManager.getRewardLine().drawText(reward, x, y, rewardText);
-        }
+        drawText(graphics, 64, y, rewardText, REWARD_FONT_SIZE, false, reward);
 
         // draw background to cover the old reward
         for (int ix = 0; ix < 128; ix++) {
