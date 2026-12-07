@@ -6,6 +6,8 @@ import me.jadenp.notbounties.features.settings.display.BountyHunt;
 import me.jadenp.notbounties.features.settings.integrations.external_api.*;
 import me.jadenp.notbounties.features.settings.integrations.external_api.worldguard.WorldGuardClass;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.scoreboard.Scoreboard;
@@ -139,9 +141,59 @@ public class BountyClaimRequirements {
         sameIPClaim = configuration.getBoolean("same-ip-claim");
     }
     
+    public enum OfflineEligibility {
+        ELIGIBLE, DENIED, NEEDS_LIVE_VICTIM
+    }
+
+    /**
+     * Read-only preflight for an NPC death. The supplied position is the recorded death
+     * location, not the killer's current location. An eligible result is not a reservation.
+     */
+    public static OfflineEligibility assessOffline(OfflinePlayer victim, Player killer, Location deathLocation) {
+        if (!Bukkit.isPrimaryThread() || NotBounties.isPaused() || !killer.isOnline() || victim.isOnline()
+                || victim.getUniqueId().equals(killer.getUniqueId())
+                || !killer.hasPermission("notbounties.claim")
+                || (!ConfigOptions.isNpcClaim() && me.jadenp.notbounties.utils.BountyManager.isNPC(killer))
+                || deathLocation.getWorld() == null || !isClaimWorld(deathLocation.getWorld().getName())) {
+            return OfflineEligibility.DENIED;
+        }
+        if (ConfigOptions.getIntegrations().isWorldGuardEnabled()
+                && !WorldGuardClass.canClaim(killer, deathLocation)) {
+            return OfflineEligibility.DENIED;
+        }
+        if (isDuelClaimDenied(killer) || isHuntClaimDenied()) {
+            return OfflineEligibility.DENIED;
+        }
+        // These checks use live victim state. Hold approval until an offline adapter can evaluate them.
+        if (betterTeamsEnabled || townyAdvancedEnabled || kingdomsXEnabled || landsEnabled
+                || factionsEnabled || superiorSkyblockEnabled || simpleClansEnabled || konquestEnabled
+                || simpleClaimSystemEnabled || !scoreboardTeamClaim || !sameIPClaim || minRespawnDistance >= 0
+                || (ConfigOptions.getIntegrations().isPapiEnabled()
+                    && teamsPlaceholder.stream().anyMatch(placeholder -> !placeholder.isBlank()))) {
+            return OfflineEligibility.NEEDS_LIVE_VICTIM;
+        }
+        return OfflineEligibility.ELIGIBLE;
+    }
+
+    private static boolean isClaimWorld(String worldName) {
+        boolean listed = ConfigOptions.getWorldFilterNames().contains(worldName);
+        return ConfigOptions.isWorldFilter() == listed;
+    }
+
+    private static boolean isDuelClaimDenied(Player killer) {
+        return ConfigOptions.getIntegrations().isDuelsEnabled()
+                && ConfigOptions.getIntegrations().getDuels().isEnabled()
+                && ConfigOptions.getIntegrations().getDuels().isClaimBounties()
+                && ConfigOptions.getIntegrations().getDuels().isInDuel(killer);
+    }
+
+    private static boolean isHuntClaimDenied() {
+        return BountyHunt.isPauseOtherBounties() && !BountyHunt.getHunts().isEmpty();
+    }
+
     public static boolean canClaim(Player player, Player killer) {
         // check world filter
-        if ((ConfigOptions.isWorldFilter() && !ConfigOptions.getWorldFilterNames().contains(player.getWorld().getName()) || (!ConfigOptions.isWorldFilter() && ConfigOptions.getWorldFilterNames().contains(player.getWorld().getName())))) {
+        if (!isClaimWorld(player.getWorld().getName())) {
             NotBounties.debugMessage("Bounty claim canceled due to a filtered world.", false);
             return false;
         }
@@ -231,10 +283,7 @@ public class BountyClaimRequirements {
             return false;
         }
         // check if the player is in a duel
-        if (ConfigOptions.getIntegrations().isDuelsEnabled()
-                && ConfigOptions.getIntegrations().getDuels().isEnabled()
-                && ConfigOptions.getIntegrations().getDuels().isClaimBounties()
-                && ConfigOptions.getIntegrations().getDuels().isInDuel(killer)) {
+        if (isDuelClaimDenied(killer)) {
             NotBounties.debugMessage("Bounty claim canceled due to a Duels plugin duel.", false);
             return false;
         }
@@ -267,7 +316,7 @@ public class BountyClaimRequirements {
             NotBounties.debugMessage("Bounty claim canceled due to a close respawn distance.", false);
             return false;
         }
-        if (BountyHunt.isPauseOtherBounties() && !BountyHunt.getHunts().isEmpty()) {
+        if (isHuntClaimDenied()) {
             NotBounties.debugMessage("Bounty claim canceled due to an active bounty hunt.", false);
             return false;
         }

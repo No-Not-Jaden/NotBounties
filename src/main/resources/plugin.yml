@@ -9,6 +9,7 @@ softdepend:
   - PlaceholderAPI
   - HeadDataBase
   - Vault
+  - EnthusiaCurrency
   - LiteBans
   - SkinsRestorer
   - BetterTeams
