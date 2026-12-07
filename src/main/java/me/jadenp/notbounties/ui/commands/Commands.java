@@ -916,56 +916,64 @@ public class Commands implements CommandExecutor, TabCompleter {
                 if (sender instanceof Player) {
                     if (ConfigOptions.getMoney().isBuyOwn()) {
                         if (forcePermission || sender.hasPermission("notbounties.buyown")) {
-                            if (hasBounty(parser.getUniqueId())) {
-                                Bounty bounty = getBounty(parser.getUniqueId());
-                                assert bounty != null;
-                                if ((repeatBuyBountyCommand.containsKey((parser).getUniqueId().toString()) && System.currentTimeMillis() - repeatBuyBountyCommand.get((parser).getUniqueId().toString()) < 30000) || (args.length > 1 && args[1].equalsIgnoreCase("--confirm"))) {
-                                    // try to find bounty and buy it
-                                    repeatBuyBountyCommand.remove((parser).getUniqueId().toString());
-                                    if (checkBalance(parser, (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()))) {
-                                        Bounty bought = new Bounty(bounty);
-                                        BountyRemoveEvent event = new BountyRemoveEvent(sender, true, bought);
-                                        Bukkit.getPluginManager().callEvent(event);
-                                        if (event.isCancelled())
-                                            return true;
-                                        try {
-                                            NumberFormatting.doRemoveCommands(parser, (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()), new ArrayList<>());
-                                            if (NumberFormatting.isBountyItemsBuyItem()) {
-                                                NumberFormatting.givePlayer(parser, bounty.getTotalItemBounty(), false);
-                                            } else {
-                                                for (Setter setter : bounty.getSetters()) {
-                                                    if (!setter.getItems().isEmpty())
-                                                        BountyManager.refundPlayer(setter.getUuid(), 0, setter.getItems(), LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-remove"), parser));
+                            try (var lease = BountyOwnership.tryOrdinary(parser.getUniqueId())) {
+                                if (lease == null) {
+                                    if (!silent) {
+                                        sender.sendMessage(parse(getPrefix(), parser) + "This bounty is being settled. Try again shortly.");
+                                    }
+                                    return false;
+                                }
+                                if (hasBounty(parser.getUniqueId())) {
+                                    Bounty bounty = getBounty(parser.getUniqueId());
+                                    assert bounty != null;
+                                    if ((repeatBuyBountyCommand.containsKey((parser).getUniqueId().toString()) && System.currentTimeMillis() - repeatBuyBountyCommand.get((parser).getUniqueId().toString()) < 30000) || (args.length > 1 && args[1].equalsIgnoreCase("--confirm"))) {
+                                        // try to find bounty and buy it
+                                        repeatBuyBountyCommand.remove((parser).getUniqueId().toString());
+                                        if (checkBalance(parser, (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()))) {
+                                            Bounty bought = new Bounty(bounty);
+                                            BountyRemoveEvent event = new BountyRemoveEvent(sender, true, bought);
+                                            Bukkit.getPluginManager().callEvent(event);
+                                            if (event.isCancelled())
+                                                return true;
+                                            try {
+                                                NumberFormatting.doRemoveCommands(parser, (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()), new ArrayList<>());
+                                                if (NumberFormatting.isBountyItemsBuyItem()) {
+                                                    NumberFormatting.givePlayer(parser, bounty.getTotalItemBounty(), false);
+                                                } else {
+                                                    for (Setter setter : bounty.getSetters()) {
+                                                        if (!setter.getItems().isEmpty())
+                                                            BountyManager.refundPlayer(setter.getUuid(), 0, setter.getItems(), LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-remove"), parser));
+                                                    }
                                                 }
+                                                BountyManager.removeBounty(bounty.getUUID());
+                                                ChallengeManager.updateChallengeProgress(parser.getUniqueId(), ChallengeType.BUY_OWN, 1);
+                                                reopenBountiesGUI();
+                                                if (!silent)
+                                                    sender.sendMessage(parse(getPrefix() + getMessage("success-remove-bounty"), parser));
+                                                return true;
+                                            } catch (NotEnoughCurrencyException e) {
+                                                // broke
+                                                if (!silent)
+                                                    sender.sendMessage(parse(getPrefix() + getMessage("broke"), (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()), parser));
+                                                return false;
                                             }
-                                            BountyManager.removeBounty(bounty.getUUID());
-                                            ChallengeManager.updateChallengeProgress(parser.getUniqueId(), ChallengeType.BUY_OWN, 1);
-                                            reopenBountiesGUI();
-                                            if (!silent)
-                                                sender.sendMessage(parse(getPrefix() + getMessage("success-remove-bounty"), parser));
-                                            return true;
-                                        } catch (NotEnoughCurrencyException e) {
+                                        } else {
                                             // broke
                                             if (!silent)
                                                 sender.sendMessage(parse(getPrefix() + getMessage("broke"), (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()), parser));
                                             return false;
                                         }
                                     } else {
-                                        // broke
-                                        if (!silent)
-                                            sender.sendMessage(parse(getPrefix() + getMessage("broke"), (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()), parser));
-                                        return false;
+                                        // open gui
+                                        repeatBuyBountyCommand.put(parser.getUniqueId().toString(), System.currentTimeMillis());
+                                        GUI.openGUI(parser, "confirm", 1, parser.getUniqueId(), (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()));
+                                        return true;
                                     }
                                 } else {
-                                    // open gui
-                                    repeatBuyBountyCommand.put(parser.getUniqueId().toString(), System.currentTimeMillis());
-                                    GUI.openGUI(parser, "confirm", 1, parser.getUniqueId(), (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()));
-                                    return true;
+                                    if (!silent)
+                                        sender.sendMessage(parse(getPrefix() + getMessage("no-bounty"), parser));
+                                    return false;
                                 }
-                            } else {
-                                if (!silent)
-                                    sender.sendMessage(parse(getPrefix() + getMessage("no-bounty"), parser));
-                                return false;
                             }
                         } else {
                             if (!silent)
@@ -1076,56 +1084,71 @@ public class Commands implements CommandExecutor, TabCompleter {
                             failUnknownPlayer(sender, args[1], silent);
                             return false;
                         }
-                        Bounty toRemove = DataManager.getGuarrenteedBounty(bountyUUID);
-                        if (toRemove != null) {
-                            if (args.length == 2) {
-                                Bounty bounty = new Bounty(toRemove);
-                                BountyRemoveEvent event = new BountyRemoveEvent(sender, false, bounty);
-                                Bukkit.getPluginManager().callEvent(event);
-                                if (event.isCancelled())
-                                    return true;
-                                BountyManager.removeBounty(toRemove.getUUID());
-                                refundBounty(toRemove, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-remove"), Bukkit.getOfflinePlayer(bountyUUID)));
-                                // successfully removed
-                                if (parser != null && parser.getUniqueId().equals(toRemove.getUUID()))
-                                    ChallengeManager.updateChallengeProgress(parser.getUniqueId(), ChallengeType.BUY_OWN, 1);
-                                WantedTags.removeWantedTag(toRemove.getUUID());
-                                OfflinePlayer player = Bukkit.getOfflinePlayer(toRemove.getUUID());
-                                if (!silent)
-                                    sender.sendMessage(parse(getPrefix() + getMessage("success-remove-bounty"), player));
-                                return true;
-                            } else if (args.length == 4) {
-                                if (args[2].equalsIgnoreCase("from")) {
-                                    final String setterName = args[3];
-                                    List<Setter> actualSetters = toRemove.getSetters().stream().filter(setter -> setter.getName().equalsIgnoreCase(setterName) || setter.getUuid().toString().equalsIgnoreCase(setterName)).toList();
-
-                                    if (!actualSetters.isEmpty()) {
-                                        Bounty bounty = new Bounty(toRemove.getUUID(), actualSetters, toRemove.getName());
-                                        BountyRemoveEvent event = new BountyRemoveEvent(sender, false, bounty);
-                                        Bukkit.getPluginManager().callEvent(event);
-                                        if (event.isCancelled())
-                                            return true;
-                                        DataManager.removeSetters(getBounty(toRemove.getUUID()), actualSetters);
-
-                                        refundBounty(bounty, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-remove"), Bukkit.getOfflinePlayer(bountyUUID)));
-                                        // reopen gui for everyone
-                                        reopenBountiesGUI();
-                                        // successfully removed
-                                        if (toRemove.getTotalDisplayBounty() < WantedTags.getMinWanted())
-                                            WantedTags.removeWantedTag(toRemove.getUUID());
-
-                                        OfflinePlayer player = Bukkit.getOfflinePlayer(toRemove.getUUID());
-                                        if (!silent)
-                                            sender.sendMessage(parse(getPrefix() + getMessage("success-remove-bounty"), player));
+                        try (var lease = BountyOwnership.tryOrdinary(bountyUUID)) {
+                            if (lease == null) {
+                                if (!silent) {
+                                    sender.sendMessage(parse(getPrefix(), parser) + "This bounty is being settled. Try again shortly.");
+                                }
+                                return false;
+                            }
+                            Bounty toRemove = DataManager.getGuarrenteedBounty(bountyUUID);
+                            if (toRemove != null) {
+                                if (args.length == 2) {
+                                    Bounty bounty = new Bounty(toRemove);
+                                    BountyRemoveEvent event = new BountyRemoveEvent(sender, false, bounty);
+                                    Bukkit.getPluginManager().callEvent(event);
+                                    if (event.isCancelled())
                                         return true;
+                                    BountyManager.removeBounty(toRemove.getUUID());
+                                    refundBounty(toRemove, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-remove"), Bukkit.getOfflinePlayer(bountyUUID)));
+                                    // successfully removed
+                                    if (parser != null && parser.getUniqueId().equals(toRemove.getUUID()))
+                                        ChallengeManager.updateChallengeProgress(parser.getUniqueId(), ChallengeType.BUY_OWN, 1);
+                                    WantedTags.removeWantedTag(toRemove.getUUID());
+                                    OfflinePlayer player = Bukkit.getOfflinePlayer(toRemove.getUUID());
+                                    if (!silent)
+                                        sender.sendMessage(parse(getPrefix() + getMessage("success-remove-bounty"), player));
+                                    return true;
+                                } else if (args.length == 4) {
+                                    if (args[2].equalsIgnoreCase("from")) {
+                                        final String setterName = args[3];
+                                        List<Setter> actualSetters = toRemove.getSetters().stream().filter(setter -> setter.getName().equalsIgnoreCase(setterName) || setter.getUuid().toString().equalsIgnoreCase(setterName)).toList();
+
+                                        if (!actualSetters.isEmpty()) {
+                                            Bounty bounty = new Bounty(toRemove.getUUID(), actualSetters, toRemove.getName());
+                                            BountyRemoveEvent event = new BountyRemoveEvent(sender, false, bounty);
+                                            Bukkit.getPluginManager().callEvent(event);
+                                            if (event.isCancelled())
+                                                return true;
+                                            DataManager.removeSetters(getBounty(toRemove.getUUID()), actualSetters);
+
+                                            refundBounty(bounty, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-remove"), Bukkit.getOfflinePlayer(bountyUUID)));
+                                            // reopen gui for everyone
+                                            reopenBountiesGUI();
+                                            // successfully removed
+                                            if (toRemove.getTotalDisplayBounty() < WantedTags.getMinWanted())
+                                                WantedTags.removeWantedTag(toRemove.getUUID());
+
+                                            OfflinePlayer player = Bukkit.getOfflinePlayer(toRemove.getUUID());
+                                            if (!silent)
+                                                sender.sendMessage(parse(getPrefix() + getMessage("success-remove-bounty"), player));
+                                            return true;
+                                        } else {
+                                            // couldn't find setter
+                                            OfflinePlayer player = Bukkit.getOfflinePlayer(toRemove.getUUID());
+                                            if (!silent)
+                                                sender.sendMessage(parse(getPrefix() + getMessage("no-setter").replace("{player}", args[3]).replace("{receiver}", args[3]), player));
+                                            return false;
+                                        }
+
                                     } else {
-                                        // couldn't find setter
-                                        OfflinePlayer player = Bukkit.getOfflinePlayer(toRemove.getUUID());
-                                        if (!silent)
-                                            sender.sendMessage(parse(getPrefix() + getMessage("no-setter").replace("{player}", args[3]).replace("{receiver}", args[3]), player));
+                                        // usage
+                                        if (!silent) {
+                                            sender.sendMessage(parse(getPrefix() + getMessage("unknown-command"), parser));
+                                            sendHelpMessage(sender, getListMessage("help.admin"));
+                                        }
                                         return false;
                                     }
-
                                 } else {
                                     // usage
                                     if (!silent) {
@@ -1135,18 +1158,11 @@ public class Commands implements CommandExecutor, TabCompleter {
                                     return false;
                                 }
                             } else {
-                                // usage
-                                if (!silent) {
-                                    sender.sendMessage(parse(getPrefix() + getMessage("unknown-command"), parser));
-                                    sendHelpMessage(sender, getListMessage("help.admin"));
-                                }
+                                // could not find bounty
+                                if (!silent)
+                                    sender.sendMessage(parse(getPrefix() + getMessage("no-bounty"), bountyUUID, parser));
                                 return false;
                             }
-                        } else {
-                            // could not find bounty
-                            if (!silent)
-                                sender.sendMessage(parse(getPrefix() + getMessage("no-bounty"), bountyUUID, parser));
-                            return false;
                         }
                     } else {
                         // usage
@@ -1179,42 +1195,55 @@ public class Commands implements CommandExecutor, TabCompleter {
                             sender.sendMessage(parse(getPrefix() + getMessage("no-bounty").replace("{player}", args[1]).replace("{receiver}", args[1]), parser));
                         return false;
                     }
-                    UUID senderUUID = parser != null ? parser.getUniqueId() : DataManager.GLOBAL_SERVER_ID;
-                    Setter actualRemove = null;
-                    for (Setter setter : toRemove.getSetters()) {
-                        if (setter.getUuid().equals(senderUUID)) {
-                            actualRemove = setter;
-                            break;
+                    UUID victim = toRemove.getUUID();
+                    try (var lease = BountyOwnership.tryOrdinary(victim)) {
+                        if (lease == null) {
+                            if (!silent) {
+                                sender.sendMessage(parse(getPrefix(), parser) + "This bounty is being settled. Try again shortly.");
+                            }
+                            return false;
                         }
-                    }
+                        toRemove = getBounty(victim);
+                        if (toRemove == null) {
+                            return false;
+                        }
+                        UUID senderUUID = parser != null ? parser.getUniqueId() : DataManager.GLOBAL_SERVER_ID;
+                        Setter actualRemove = null;
+                        for (Setter setter : toRemove.getSetters()) {
+                            if (setter.getUuid().equals(senderUUID)) {
+                                actualRemove = setter;
+                                break;
+                            }
+                        }
 
-                    if (actualRemove == null) {
-                        // couldnt find setter
-                        OfflinePlayer player = Bukkit.getOfflinePlayer(senderUUID);
+                        if (actualRemove == null) {
+                            // couldnt find setter
+                            OfflinePlayer player = Bukkit.getOfflinePlayer(senderUUID);
+                            if (!silent)
+                                sender.sendMessage(parse(getPrefix() + getMessage("no-setter"), senderUUID, player));
+                            return false;
+                        }
+                        Bounty bounty = new Bounty(toRemove.getUUID(), Collections.singletonList(actualRemove), toRemove.getName());
+                        BountyRemoveEvent event = new BountyRemoveEvent(sender, false, bounty);
+                        Bukkit.getPluginManager().callEvent(event);
+                        if (event.isCancelled())
+                            return true;
+                        toRemove.removeBounty(actualRemove.getUuid());
+                        if (toRemove.getSetters().isEmpty()) {
+                            BountyManager.removeBounty(toRemove.getUUID());
+                        }
+                        refundSetter(actualRemove, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-remove"), Bukkit.getOfflinePlayer(toRemove.getUUID())));
+                        // reopen gui for everyone
+                        reopenBountiesGUI();
+                        // successfully removed
+                        if (toRemove.getTotalDisplayBounty() < WantedTags.getMinWanted())
+                            WantedTags.removeWantedTag(toRemove.getUUID());
+
+                        OfflinePlayer player = Bukkit.getOfflinePlayer(toRemove.getUUID());
                         if (!silent)
-                            sender.sendMessage(parse(getPrefix() + getMessage("no-setter"), senderUUID, player));
-                        return false;
-                    }
-                    Bounty bounty = new Bounty(toRemove.getUUID(), Collections.singletonList(actualRemove), toRemove.getName());
-                    BountyRemoveEvent event = new BountyRemoveEvent(sender, false, bounty);
-                    Bukkit.getPluginManager().callEvent(event);
-                    if (event.isCancelled())
+                            sender.sendMessage(parse(getPrefix() + getMessage("success-remove-bounty"), player));
                         return true;
-                    toRemove.removeBounty(actualRemove.getUuid());
-                    if (toRemove.getSetters().isEmpty()) {
-                        BountyManager.removeBounty(toRemove.getUUID());
                     }
-                    refundSetter(actualRemove, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-remove"), Bukkit.getOfflinePlayer(toRemove.getUUID())));
-                    // reopen gui for everyone
-                    reopenBountiesGUI();
-                    // successfully removed
-                    if (toRemove.getTotalDisplayBounty() < WantedTags.getMinWanted())
-                        WantedTags.removeWantedTag(toRemove.getUUID());
-
-                    OfflinePlayer player = Bukkit.getOfflinePlayer(toRemove.getUUID());
-                    if (!silent)
-                        sender.sendMessage(parse(getPrefix() + getMessage("success-remove-bounty"), player));
-                    return true;
                 } else {
                     // no permission
                     if (!silent)
