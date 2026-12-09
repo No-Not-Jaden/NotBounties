@@ -21,6 +21,7 @@ public class MessageContext {
     private final boolean playerSuffix;
     private final boolean addPrefix;
     private final Map<String, String> placeholders;
+    private final boolean parsePapi;
 
     private MessageContext(Builder builder) {
         this.receiver = builder.receiver;
@@ -34,6 +35,7 @@ public class MessageContext {
         this.playerSuffix = builder.playerSuffix;
         this.addPrefix = builder.addPrefix;
         this.placeholders = Collections.unmodifiableMap(new LinkedHashMap<>(builder.placeholders));
+        this.parsePapi = builder.parsePapi;
     }
 
     public static Builder builder() {
@@ -84,6 +86,10 @@ public class MessageContext {
         return placeholders;
     }
 
+    public boolean isParsePapi() {
+        return parsePapi;
+    }
+
     public static class Builder {
         private OfflinePlayer receiver;
         private OfflinePlayer player;
@@ -96,9 +102,10 @@ public class MessageContext {
         private boolean playerSuffix = true;
         private boolean addPrefix = true;
         private final Map<String, String> placeholders = new LinkedHashMap<>();
+        private boolean parsePapi = true;
 
         public Builder withPrefix(boolean prefix) {
-            this.playerPrefix = prefix;
+            this.addPrefix = prefix;
             return this;
         }
 
@@ -154,6 +161,11 @@ public class MessageContext {
             if (key != null) {
                 this.placeholders.put(key, value == null ? "" : String.valueOf(value));
             }
+            return this;
+        }
+
+        public Builder parsePapi(boolean parsePapi) {
+            this.parsePapi = parsePapi;
             return this;
         }
 

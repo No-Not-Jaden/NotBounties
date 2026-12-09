@@ -24,6 +24,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -32,14 +33,22 @@ import java.util.logging.Logger;
 
 import static me.jadenp.notbounties.features.settings.integrations.external_api.LocalTime.formatTime;
 
+// TODO: When parsing messages, do not call the database if the placeholders aren't in the message
 public class Messages {
 
     public static void log(Logger logger, Level level, String message, MessageContext context) {
         parse(message, context).thenAccept(parsed -> NotBounties.getServerImplementation().global().run(() -> logger.log(level, parsed)));
     }
 
-    public static void send(Player player, String message, MessageContext context) {
-        parse(message, context).thenAccept(parsed -> NotBounties.getServerImplementation().entity(player).run(() -> player.sendMessage(parsed)));
+    public static void send(CommandSender sender, List<String> messages, MessageContext context) {
+        List<CompletableFuture<String>> futures = messages.stream().map(message -> parse(message, context)).toList();
+        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).thenAccept(v -> {
+            if (sender instanceof Player player) {
+                NotBounties.getServerImplementation().entity(player).run(() -> futures.forEach(s -> sender.sendMessage(s.join())));
+            } else {
+                NotBounties.getServerImplementation().global().run(() -> futures.forEach(s -> sender.sendMessage(s.join())));
+            }
+        });
     }
 
     public static void send(CommandSender sender, String message, MessageContext context) {
@@ -187,7 +196,7 @@ public class Messages {
         }
 
         // papi parse
-        if (ConfigOptions.getIntegrations().isPapiEnabled()) {
+        if (ConfigOptions.getIntegrations().isPapiEnabled() && safeContext.isParsePapi()) {
             parsed = new PlaceholderAPIClass().parse(safeContext.getReceiver(), parsed);
         }
 

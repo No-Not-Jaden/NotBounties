@@ -3,6 +3,8 @@ package me.jadenp.notbounties.utils;
 import me.jadenp.notbounties.NotBounties;
 import me.jadenp.notbounties.features.ConfigOptions;
 import me.jadenp.notbounties.features.LanguageOptions;
+import me.jadenp.notbounties.features.MessageContext;
+import me.jadenp.notbounties.features.Messages;
 import me.jadenp.notbounties.features.settings.money.NumberFormatting;
 import net.md_5.bungee.api.chat.BaseComponent;
 import net.md_5.bungee.api.chat.ClickEvent;
@@ -41,7 +43,7 @@ public class CurrencySetup implements Listener {
         if (currencySetupPlayer != null && !currencySetupPlayer.equals(admin.getUniqueId())) {
             Player player = Bukkit.getPlayer(currencySetupPlayer);
             if (player != null)
-                player.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.RED + sender.getName() + " has started currency setup. This setup instance is now canceled.", player));
+                Messages.send(player, ChatColor.RED + sender.getName() + " has started currency setup. This setup instance is now canceled.", MessageContext.builder().receiver(player).build());
             currencySetupStage = 0;
         }
         if (currencySetupPlayer == null)
@@ -51,6 +53,7 @@ public class CurrencySetup implements Listener {
             try {
                 currencySetupStage = Integer.parseInt(args[1]);
             } catch (NumberFormatException ignored) {
+                // not an int, use last page
             }
         } else {
             if (NumberFormatting.isVaultEnabled()) {
@@ -63,7 +66,7 @@ public class CurrencySetup implements Listener {
         try {
             config = ConfigOptions.getMoney().getConfig();
         } catch (IOException e) {
-            admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.RED + "Cannot edit the settings/money.yml file! There are YAML formatting errors you must fix before continuing.", admin));
+            Messages.send(admin, ChatColor.RED + "Could not load the money.yml file! Fix the YAML formatting errors, or the plugin may not work!", MessageContext.builder().receiver(admin).build());
             return;
         }
         if (currencySetupStage == 7) {
@@ -71,33 +74,33 @@ public class CurrencySetup implements Listener {
             config.set("currency.add-commands", Collections.singletonList("eco give {player} {amount}"));
             config.set("currency.remove-commands", Collections.singletonList("eco take {player} {amount}"));
             ConfigOptions.getMoney().saveConfig(config);
-            admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Currency add and remove commands set to Essentials.", admin));
+            Messages.send(admin, ChatColor.YELLOW + "Currency add and remove commands set to Essentials.", MessageContext.builder().receiver(admin).build());
             currencySetupStage = 4;
         }
         if (currencySetupStage == 8) {
             config.set("currency.add-commands", new ArrayList<>());
             config.set("currency.remove-commands", new ArrayList<>());
             ConfigOptions.getMoney().saveConfig(config);
-            admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Cleared add and remove commands.", admin));
+            Messages.send(admin, ChatColor.YELLOW + "Cleared add and remove commands.", MessageContext.builder().receiver(admin).build());
             currencySetupStage = 4;
         }
         if (currencySetupStage == 10) {
             if (config.getBoolean("currency.override-vault")) {
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Vault is staying overridden.", admin));
+                Messages.send(admin, ChatColor.YELLOW + "Vault is already overridden.", MessageContext.builder().receiver(admin).build());
             } else {
                 config.set("currency.override-vault", true);
                 ConfigOptions.getMoney().saveConfig(config);
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Now overriding Vault.", admin));
+                Messages.send(admin, ChatColor.YELLOW + "Now overriding Vault.", MessageContext.builder().receiver(admin).build());
             }
             currencySetupStage = 0;
         }
         if (currencySetupStage == 11) {
             if (!config.getBoolean("currency.override-vault")) {
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Vault is staying used.", admin));
+                Messages.send(admin, ChatColor.YELLOW + "Vault is not overridden.", MessageContext.builder().receiver(admin).build());
             } else {
                 config.set("currency.override-vault", false);
                 ConfigOptions.getMoney().saveConfig(config);
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Now using vault.", admin));
+                Messages.send(admin, ChatColor.YELLOW + "Now using Vault.", MessageContext.builder().receiver(admin).build());
             }
             currencySetupStage = 1;
         }
@@ -116,20 +119,23 @@ public class CurrencySetup implements Listener {
         TextComponent space = new TextComponent("               ");
         switch (currencySetupStage) {
             case -1:
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Completed currency setup. Do" + ChatColor.WHITE + " /bounty reload" + ChatColor.YELLOW + " for your changes to take affect.", admin));
+                Messages.send(admin, ChatColor.YELLOW + "Completed currency setup. Do" + ChatColor.WHITE + " /bounty reload" + ChatColor.YELLOW + " for your changes to take affect.", MessageContext.builder().receiver(admin).build());
                 currencySetupStage = 0;
                 currencySetupPlayer = null;
                 break;
             case 0:
-                sender.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Type in chat the type of currency you want.", null));
-                sender.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.GRAY + "Type \"item\" to use the item in your hand.", null));
-                sender.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.GRAY + "Type a material name to use that item. Ex: \"diamond\".", null));
-                sender.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.GRAY + "Type a placeholder to use another plugin. Ex: \"%vault_eco_balance%\".", null));
-                sender.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.GRAY + "Type \"cancel\" to cancel currency setup.", null));
-                admin.sendMessage(" ");
+                Messages.send(admin, List.of(
+                        ChatColor.YELLOW + "Type in chat the type of currency you want.",
+                        ChatColor.GRAY + "Type \"item\" to use the item in your hand.",
+                        ChatColor.GRAY + "Type a material name to use that item. Ex: \"diamond\".",
+                        ChatColor.GRAY + "Type a placeholder to use another plugin. Ex: \"%vault_eco_balance%\".",
+                        ChatColor.GRAY + "Type \"cancel\" to cancel currency setup.",
+                        ""
+                ), MessageContext.builder().parsePapi(false).build());
                 currencySetupPlayer = ((Player) sender).getUniqueId();
                 break;
             case 1:
+                // TODO, will probably have to get text components, parse them with Messages.getTextComponent, wait until CompletedFuture.allFutures, then send
                 admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Do you want to change the add and remove commands?" + ChatColor.GRAY + " (Click)", admin));
                 TextComponent start2 = new TextComponent(LanguageOptions.parse(getPrefix() + ChatColor.GRAY + "If an item is set as the currency or you are hooked into vault, you do not need add or remove commands. Click", admin));
                 TextComponent here2 = new TextComponent(ChatColor.WHITE + "" + ChatColor.ITALIC + " here ");
@@ -192,6 +198,8 @@ public class CurrencySetup implements Listener {
                 BaseComponent[] messageVault = new BaseComponent[]{space, noVault, space, yesVault};
                 admin.spigot().sendMessage(messageVault);
                 admin.sendMessage(" ");
+                break;
+            default:
                 break;
         }
 
