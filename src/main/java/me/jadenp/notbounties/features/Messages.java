@@ -24,6 +24,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -33,7 +34,6 @@ import java.util.logging.Logger;
 
 import static me.jadenp.notbounties.features.settings.integrations.external_api.LocalTime.formatTime;
 
-// TODO: When parsing messages, do not call the database if the placeholders aren't in the message
 public class Messages {
 
     public static void log(Logger logger, Level level, String message, MessageContext context) {
@@ -41,7 +41,7 @@ public class Messages {
     }
 
     public static void send(CommandSender sender, List<String> messages, MessageContext context) {
-        List<CompletableFuture<String>> futures = messages.stream().map(message -> parse(message, context)).toList();
+        List<CompletableFuture<String>> futures = parse(messages, context);
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).thenAccept(v -> {
             if (sender instanceof Player player) {
                 NotBounties.getServerImplementation().entity(player).run(() -> futures.forEach(s -> sender.sendMessage(s.join())));
@@ -134,6 +134,10 @@ public class Messages {
 
     }
 
+    public static List<CompletableFuture<String>> parse(List<String> messages, MessageContext context) {
+        return messages.stream().map(message -> parse(message, context)).toList();
+    }
+
     public static CompletableFuture<String> parse(String message, MessageContext context) {
         if (message == null) {
             return CompletableFuture.completedFuture("");
@@ -208,8 +212,9 @@ public class Messages {
         if (str.contains("{balance}"))
             str = str.replace("{balance}", (NumberFormatting.getCurrencyPrefix() + NumberFormatting.formatNumber(NumberFormatting.getBalance(receiver)) + NumberFormatting.getCurrencySuffix()));
         str = str.replace("{sort_type_name}", GUI.getActiveSortTypeName(receiver.getUniqueId()))
-                .replace("{sort_type}", GUI.getActiveSortType(receiver.getUniqueId()) + "")
-                .replace("{immunity}", NumberFormatting.formatNumber(ImmunityManager.getImmunity(receiver.getUniqueId()).join()));
+                .replace("{sort_type}", GUI.getActiveSortType(receiver.getUniqueId()) + "");
+        if (str.contains("{immunity}"))
+            str = str.replace("{immunity}", NumberFormatting.formatNumber(ImmunityManager.getImmunity(receiver.getUniqueId()).join()));
 
         // {sort_type_(gui)} turns into the name of the sort type in the GUI
         while (str.contains("{sort_type_") && str.substring(str.indexOf("{sort_type_")).contains("}")) {
@@ -256,7 +261,11 @@ public class Messages {
                 .replace("{time_immunity}", (formatTime((long) (ImmunityManager.getTime() * 1000L), LocalTime.TimeFormat.RELATIVE)));
     }
 
+    private static final String[] playerDataPlaceholders = {"{whitelist", "{mode}", "{mode_raw}", "{notification}"};
     private static CompletableFuture<String> parsePlayerData(String str, UUID playerUUID) {
+        if (playerUUID == null || Arrays.stream(playerDataPlaceholders).noneMatch(str::contains)) {
+            return CompletableFuture.completedFuture(str);
+        }
         final String temp = str;
         return DataManager.getPlayerDataAsync(playerUUID).thenApply(playerData -> {
             String parsed = temp;
@@ -287,7 +296,11 @@ public class Messages {
         });
     }
 
+    private static final String[] bountyPlaceholders = {"{min_expire}", "{max_expire}", "{bounty}", "{bounty_value}"};
     private static CompletableFuture<String> parseBounty(String str, UUID bountyUUID) {
+        if (bountyUUID == null || Arrays.stream(bountyPlaceholders).noneMatch(str::contains)) {
+            return CompletableFuture.completedFuture(str);
+        }
         final String temp = str;
         return DataManager.getBountyAsync(bountyUUID).thenApply(bounty -> {
             String parsed = temp;

@@ -1,6 +1,7 @@
 package me.jadenp.notbounties.utils.tasks;
 
 import me.jadenp.notbounties.NotBounties;
+import me.jadenp.notbounties.features.MessageContext;
 import me.jadenp.notbounties.features.Messages;
 import me.jadenp.notbounties.ui.SkinManager;
 import me.jadenp.notbounties.utils.LoggedPlayers;
@@ -14,8 +15,10 @@ import org.bukkit.ChatColor;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 
 public class WebhookBuilder extends CancelableTask{
     private final Webhook webhook;
@@ -40,7 +43,6 @@ public class WebhookBuilder extends CancelableTask{
     public void run() {
 
         boolean sendEmbed = !webhook.getTitle().isEmpty() || !webhook.getDescription().isEmpty() || !webhook.getFooterText().isEmpty() || webhook.isSendImage();
-        DiscordWebhook.EmbedObject embed = null;
         UUID avatarUUID = webhook.isSwitchImages() ? receiver : player;
         UUID imageUUID = webhook.isSwitchImages() ? player : receiver;
 
@@ -58,20 +60,47 @@ public class WebhookBuilder extends CancelableTask{
         String avatarURL = LanguageOptions.parseImageURL(WebhookOptions.getAvatarURL(), avatarUUID, avatarLoaded);
         String imageURL = LanguageOptions.parseImageURL(WebhookOptions.getImageURL(), imageUUID, imageLoaded);
 
+        CompletableFuture<String> username = Messages.parse(webhook.getUsername(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+        CompletableFuture<String> content = Messages.parse(webhook.getMessage(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+
         if (sendEmbed) {
-            CompletableFuture<String> title = Messages.parse() // TODO: Finish converting
-            embed = new DiscordWebhook.EmbedObject()
-                    .setTitle(ChatColor.stripColor(LanguageOptions.parse(webhook.getTitle(), Bukkit.getOfflinePlayer(player), amount, total, Bukkit.getOfflinePlayer(receiver))))
-                    .setDescription(ChatColor.stripColor(LanguageOptions.parse(webhook.getDescription(), Bukkit.getOfflinePlayer(player), amount, total, Bukkit.getOfflinePlayer(receiver))))
+            sendEmbedMessage(username, content, imageURL, avatarURL);
+        } else {
+            CompletableFuture.allOf(username, content).thenAccept(v -> {
+                sendWebhook(null, username.join(), avatarURL, content.join());
+            });
+        }
+
+
+    }
+
+    private void sendEmbedMessage(CompletableFuture<String> username, CompletableFuture<String> content, String imageURL, String avatarURL) {
+        CompletableFuture<String> title = Messages.parse(webhook.getTitle(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+        CompletableFuture<String> description = Messages.parse(webhook.getDescription(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+        CompletableFuture<String> footer = Messages.parse(webhook.getFooterText(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+        List<CompletableFuture<String>> contentNames = Messages.parse(webhook.getContent().stream().map(WebhookField::getName).toList(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+        List<CompletableFuture<String>> contentValues = Messages.parse(webhook.getContent().stream().map(WebhookField::getValue).toList(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+        CompletableFuture.allOf(Stream.of(List.of(title, description, footer, username, content), contentNames, contentValues).flatMap(List::stream).toArray(CompletableFuture[]::new)).thenAccept(v -> {
+            DiscordWebhook.EmbedObject embed = new DiscordWebhook.EmbedObject()
+                    .setTitle(ChatColor.stripColor(title.join()))
+                    .setDescription(ChatColor.stripColor(description.join()))
                     .setColor(webhook.getColor())
-                    .setFooter(ChatColor.stripColor(LanguageOptions.parse(webhook.getFooterText(), Bukkit.getOfflinePlayer(player), amount, total, Bukkit.getOfflinePlayer(receiver))), webhook.getFooterURL());
-            for (WebhookField field : webhook.getContent())
-                embed.addField(ChatColor.stripColor(LanguageOptions.parse(field.getName(), Bukkit.getOfflinePlayer(player), amount, total, Bukkit.getOfflinePlayer(receiver))), ChatColor.stripColor(LanguageOptions.parse(field.getValue(), Bukkit.getOfflinePlayer(player), amount, total, Bukkit.getOfflinePlayer(receiver))), field.isInline());
+                    .setFooter(ChatColor.stripColor(footer.join()), webhook.getFooterURL());
+            for (int i = 0; i < webhook.getContent().size(); i++) {
+                embed.addField(
+                        ChatColor.stripColor(contentNames.get(i).join()),
+                        ChatColor.stripColor(contentValues.get(i).join()),
+                        webhook.getContent().get(i).isInline()
+                );
+            }
             if (webhook.isSendImage())
                 embed.setImage(imageURL);
-        }
-        String username = ChatColor.stripColor(LanguageOptions.parse(webhook.getUsername(), Bukkit.getOfflinePlayer(player), amount, total, Bukkit.getOfflinePlayer(receiver)));
-        String content = ChatColor.stripColor(LanguageOptions.parse(webhook.getMessage(), Bukkit.getOfflinePlayer(player), amount, total, Bukkit.getOfflinePlayer(receiver)));
+
+            sendWebhook(embed, username.join(), avatarURL, content.join());
+        });
+    }
+
+    private void sendWebhook(DiscordWebhook.EmbedObject embed, String username, String avatarURL, String content) {
         try {
             webhookOptions.sendEmbed(embed, username, avatarURL, content);
         } catch (IOException | URISyntaxException e) {
