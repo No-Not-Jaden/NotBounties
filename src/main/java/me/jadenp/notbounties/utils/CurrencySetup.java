@@ -35,6 +35,8 @@ import static me.jadenp.notbounties.features.LanguageOptions.*;
 public class CurrencySetup implements Listener {
     public static UUID currencySetupPlayer = null;
     public static int currencySetupStage = 0;
+    private static final String PREFIX = ChatColor.GRAY + "[" + ChatColor.BLUE + "Not" + ChatColor.LIGHT_PURPLE + "Bounties" + ChatColor.GRAY + "] ";
+
 
     public static void onCommand(@NotNull CommandSender sender, @NotNull String[] args) {
 
@@ -135,25 +137,25 @@ public class CurrencySetup implements Listener {
                 currencySetupPlayer = ((Player) sender).getUniqueId();
                 break;
             case 1:
-                // TODO, will probably have to get text components, parse them with Messages.getTextComponent, wait until CompletedFuture.allFutures, then send
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Do you want to change the add and remove commands?" + ChatColor.GRAY + " (Click)", admin));
-                TextComponent start2 = new TextComponent(LanguageOptions.parse(getPrefix() + ChatColor.GRAY + "If an item is set as the currency or you are hooked into vault, you do not need add or remove commands. Click", admin));
+                admin.sendMessage(PREFIX + ChatColor.YELLOW + "Do you want to change the add and remove commands?" + ChatColor.GRAY + " (Click)");
+                TextComponent start2 = new TextComponent(PREFIX + ChatColor.GRAY + "If an item is set as the currency or you are hooked into vault, you do not need add or remove commands. Click");
                 TextComponent here2 = new TextComponent(ChatColor.WHITE + "" + ChatColor.ITALIC + " here ");
-                here2.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " currency 8"));
+                here2.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " currency 8"));
                 here2.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(ChatColor.GRAY + "Clear add and remove commands")));
                 TextComponent end2 = new TextComponent(ChatColor.GRAY + "to clear add and remove commands.");
                 BaseComponent[] addCommand = new BaseComponent[]{start2, here2, end2};
                 admin.spigot().sendMessage(addCommand);
                 TextComponent no = new TextComponent(ChatColor.RED + "" + ChatColor.BOLD + ChatColor.UNDERLINE + "No");
-                no.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " currency 4"));
+                no.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " currency 4"));
                 TextComponent yes = new TextComponent(ChatColor.GREEN + "" + ChatColor.BOLD + ChatColor.UNDERLINE + "Yes");
-                yes.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " currency 2"));
+                yes.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " currency 2"));
                 BaseComponent[] message = new BaseComponent[]{space, no, space, yes};
                 admin.spigot().sendMessage(message);
                 admin.sendMessage(" ");
+
                 break;
             case 2:
-                TextComponent start =  new TextComponent(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Type in chat the " + ChatColor.BOLD + "add " + ChatColor.YELLOW + "command without the \"/\" or click", admin));
+                TextComponent start =  new TextComponent(PREFIX + ChatColor.YELLOW + "Type in chat the " + ChatColor.BOLD + "add " + ChatColor.YELLOW + "command without the \"/\" or click");
                 TextComponent here = new TextComponent(ChatColor.GOLD + "" + ChatColor.ITALIC + " here ");
                 here.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " currency 7"));
                 here.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(ChatColor.GRAY + "eco give/take {player} {amount}")));
@@ -164,37 +166,37 @@ public class CurrencySetup implements Listener {
                 admin.sendMessage(" ");
                 break;
             case 3:
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Type in chat the " + ChatColor.BOLD + "remove " + ChatColor.YELLOW + "command without the \"/\".", admin));
-                admin.sendMessage(getPrefix() + ChatColor.GRAY + "Substitute the player for {player} and the amount for {amount}. Type \"skip\" to not have a remove command.");
+                admin.sendMessage(PREFIX + ChatColor.YELLOW + "Type in chat the " + ChatColor.BOLD + "remove " + ChatColor.YELLOW + "command without the \"/\".");
+                admin.sendMessage(PREFIX + ChatColor.GRAY + "Substitute the player for {player} and the amount for {amount}. Type \"skip\" to not have a remove command.");
                 admin.sendMessage(" ");
                 break;
             case 4:
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Do you want to change the prefix and suffix?" + ChatColor.GRAY + " (Click)", admin));
+                admin.sendMessage(PREFIX + ChatColor.YELLOW + "Do you want to change the prefix and suffix?" + ChatColor.GRAY + " (Click)");
                 TextComponent noPS = new TextComponent(ChatColor.RED + "" + ChatColor.BOLD + ChatColor.UNDERLINE + "No");
-                noPS.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " currency -1"));
+                noPS.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " currency -1"));
                 TextComponent yesPS = new TextComponent(ChatColor.GREEN + "" + ChatColor.BOLD + ChatColor.UNDERLINE + "Yes");
-                yesPS.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " currency 5"));
+                yesPS.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " currency 5"));
                 BaseComponent[] messagePS = new BaseComponent[]{space, noPS, space, yesPS};
                 admin.spigot().sendMessage(messagePS);
                 admin.sendMessage(" ");
                 break;
             case 5:
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Type in chat the " + ChatColor.BOLD + "prefix " + ChatColor.YELLOW + "for the currency.", admin));
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.GRAY + "Type \"skip\" to leave the prefix blank.", admin));
+                admin.sendMessage(PREFIX + ChatColor.YELLOW + "Type in chat the " + ChatColor.BOLD + "prefix " + ChatColor.YELLOW + "for the currency.");
+                admin.sendMessage(PREFIX + ChatColor.GRAY + "Type \"skip\" to leave the prefix blank.");
                 admin.sendMessage(" ");
                 break;
             case 6:
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Type in chat the " + ChatColor.BOLD + "suffix " + ChatColor.YELLOW + "for the currency.", admin));
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.GRAY + "Type \"skip\" to leave the suffix blank.", admin));
+                admin.sendMessage(PREFIX + ChatColor.YELLOW + "Type in chat the " + ChatColor.BOLD + "suffix " + ChatColor.YELLOW + "for the currency.");
+                admin.sendMessage(PREFIX + ChatColor.GRAY + "Type \"skip\" to leave the suffix blank.");
                 admin.sendMessage(" ");
                 break;
             case 9:
                 String isOverridden = NumberFormatting.isOverrideVault() ? "IS" : "is NOT";
-                admin.sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.GREEN + "Vault " + ChatColor.YELLOW + "was detected! Do you want to override this connection and use a placeholder or item? Currently, Vault " + ChatColor.ITALIC + isOverridden + ChatColor.YELLOW + " overridden." + ChatColor.GRAY + " (Click)", admin));
+                admin.sendMessage(PREFIX + ChatColor.GREEN + "Vault " + ChatColor.YELLOW + "was detected! Do you want to override this connection and use a placeholder or item? Currently, Vault " + ChatColor.ITALIC + isOverridden + ChatColor.YELLOW + " overridden." + ChatColor.GRAY + " (Click)");
                 TextComponent noVault = new TextComponent(ChatColor.RED + "" + ChatColor.BOLD + ChatColor.UNDERLINE + "No");
-                noVault.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " currency 11"));
+                noVault.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " currency 11"));
                 TextComponent yesVault = new TextComponent(ChatColor.GREEN + "" + ChatColor.BOLD + ChatColor.UNDERLINE + "Yes");
-                yesVault.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " currency 10"));
+                yesVault.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " currency 10"));
                 BaseComponent[] messageVault = new BaseComponent[]{space, noVault, space, yesVault};
                 admin.spigot().sendMessage(messageVault);
                 admin.sendMessage(" ");
@@ -213,7 +215,7 @@ public class CurrencySetup implements Listener {
         if (event.getMessage().equalsIgnoreCase("cancel")) {
             currencySetupPlayer = null;
             currencySetupStage = 0;
-            event.getPlayer().sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Exited currency setup.", event.getPlayer()));
+            event.getPlayer().sendMessage(PREFIX + ChatColor.YELLOW + "Exited currency setup.");
             event.setCancelled(true);
             return;
         }
@@ -223,7 +225,7 @@ public class CurrencySetup implements Listener {
             Bukkit.getLogger().severe("[NotBounties] Loaded an empty configuration for the config.yml file. Fix the YAML formatting errors, or the plugin may not work!\nFor more information on YAML formatting, see here: https://spacelift.io/blog/yaml");
             currencySetupPlayer = null;
             currencySetupStage = 0;
-            event.getPlayer().sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.RED + "Cannot edit the config.yml file! There are YAML formatting errors you must fix before continuing.", event.getPlayer()));
+            event.getPlayer().sendMessage(PREFIX + ChatColor.RED + "Cannot edit the config.yml file! There are YAML formatting errors you must fix before continuing.");
             event.setCancelled(true);
             return;
         }
@@ -233,17 +235,17 @@ public class CurrencySetup implements Listener {
                 if (event.getMessage().equalsIgnoreCase("item")) {
                     Material hand = event.getPlayer().getInventory().getItemInMainHand().getType();
                     if (hand.isAir()) {
-                        event.getPlayer().sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "You cannot set air as a currency! Try again.", event.getPlayer()));
+                        event.getPlayer().sendMessage(PREFIX + ChatColor.YELLOW + "You cannot set air as a currency! Try again.");
                         event.setCancelled(true);
                         return;
                     }
                     currency = hand.toString();
-                    event.getPlayer().sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Currency is now set to the item: " + ChatColor.WHITE + currency, event.getPlayer()));
+                    event.getPlayer().sendMessage(PREFIX + ChatColor.YELLOW + "Currency is now set to the item: " + ChatColor.WHITE + currency);
                 } else if (event.getMessage().contains("%")) {
                     currency = event.getMessage();
                     event.getPlayer().sendMessage(getPrefix() + ChatColor.YELLOW + "Currency is now set to the placeholder: " + ChatColor.WHITE + currency);
                     if (!ConfigOptions.getIntegrations().isPapiEnabled())
-                        event.getPlayer().sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.RED + "PlaceholderAPI must be installed to use this!", event.getPlayer()));
+                        event.getPlayer().sendMessage(PREFIX + ChatColor.RED + "PlaceholderAPI must be installed to use this!");
                     if (currency.equalsIgnoreCase("%vault_eco_balance%")) {
                         if (ConfigOptions.getIntegrations().isPapiEnabled()) {
                             NotBounties.getServerImplementation().global().run(task -> {
@@ -254,7 +256,7 @@ public class CurrencySetup implements Listener {
                             }, 20);
                         }
                         if (!Bukkit.getPluginManager().isPluginEnabled("Vault"))
-                            event.getPlayer().sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.RED + "Vault must be installed to use this!", event.getPlayer()));
+                            event.getPlayer().sendMessage(PREFIX + ChatColor.RED + "Vault must be installed to use this!");
                     }
                     currencySetupStage++;
                 } else {
@@ -262,12 +264,12 @@ public class CurrencySetup implements Listener {
                     try {
                         material = Material.valueOf(event.getMessage().toUpperCase());
                     } catch (IllegalArgumentException | NullPointerException e) {
-                        event.getPlayer().sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Could not find that material! Try again.", event.getPlayer()));
+                        event.getPlayer().sendMessage(PREFIX + ChatColor.YELLOW + "Could not find that material! Try again.");
                         event.setCancelled(true);
                         return;
                     }
                     currency = material.toString();
-                    event.getPlayer().sendMessage(LanguageOptions.parse(getPrefix() + ChatColor.YELLOW + "Currency is now set to the item: " + ChatColor.WHITE + currency, event.getPlayer()));
+                    event.getPlayer().sendMessage(PREFIX + ChatColor.YELLOW + "Currency is now set to the item: " + ChatColor.WHITE + currency);
                 }
 
                 config.set("currency.object", currency);
@@ -291,7 +293,7 @@ public class CurrencySetup implements Listener {
                     prefix = "";
                 config.set("currency.prefix", prefix);
                 NotBounties.getInstance().saveConfig();
-                event.getPlayer().sendMessage(LanguageOptions.parse(LanguageOptions.getPrefix() + ChatColor.YELLOW + "Prefix is now set to: '" + ChatColor.WHITE + prefix + ChatColor.YELLOW + "'", event.getPlayer()));
+                event.getPlayer().sendMessage(PREFIX + ChatColor.YELLOW + "Prefix is now set to: '" + ChatColor.WHITE + prefix + ChatColor.YELLOW + "'");
                 break;
             case 6:
                 String suffix = event.getMessage();
@@ -299,7 +301,7 @@ public class CurrencySetup implements Listener {
                     suffix = "";
                 config.set("currency.suffix", suffix);
                 NotBounties.getInstance().saveConfig();
-                event.getPlayer().sendMessage(LanguageOptions.parse(LanguageOptions.getPrefix() + ChatColor.YELLOW + "Suffix is now set to: '" + ChatColor.WHITE + suffix + ChatColor.YELLOW + "'", event.getPlayer()));
+                event.getPlayer().sendMessage(PREFIX + ChatColor.YELLOW + "Suffix is now set to: '" + ChatColor.WHITE + suffix + ChatColor.YELLOW + "'");
                 currencySetupStage = -2;
                 break;
             default:
