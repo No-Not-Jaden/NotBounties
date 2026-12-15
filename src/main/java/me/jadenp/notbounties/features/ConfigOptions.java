@@ -21,6 +21,7 @@ import me.jadenp.notbounties.features.challenges.ChallengeManager;
 import me.jadenp.notbounties.features.settings.databases.Databases;
 import me.jadenp.notbounties.features.webhook.WebhookOptions;
 import org.bukkit.Bukkit;
+import org.bukkit.Server;
 import org.bukkit.command.CommandMap;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
@@ -73,15 +74,12 @@ public class ConfigOptions {
     private static int maxTabCompletePlayers;
     private static int autoSaveInterval;
     private static Plugin plugin;
-    private static int defaultEntityTrackingRangePlayer;
     private static boolean hideInvisiblePlayers;
     private static boolean setterClaimOwn;
     private static boolean usePlcmdInGui;
 
     public static void reloadOptions(Plugin plugin) throws IOException {
         ConfigOptions.plugin = plugin;
-
-        defaultEntityTrackingRangePlayer = Bukkit.getServer().spigot().getConfig().getInt("world-settings.default.entity-tracking-range.players", 48);
 
         plugin.saveDefaultConfig();
         plugin.reloadConfig();
@@ -565,10 +563,6 @@ public class ConfigOptions {
 
     public static int getMaxSetters() {
         return maxSetters;
-    }
-
-    public static int getDefaultEntityTrackingRangePlayer() {
-        return defaultEntityTrackingRangePlayer;
     }
 
     public static boolean isHideInvisiblePlayers() {

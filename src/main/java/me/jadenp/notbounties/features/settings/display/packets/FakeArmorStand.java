@@ -37,11 +37,10 @@ public class FakeArmorStand extends TagProvider {
     public void updateVisibility() {
         // check if player leaves or enters view distance
         activePlayers.removeIf(player -> !player.isOnline());
-        int viewDist = ConfigOptions.getDefaultEntityTrackingRangePlayer(); // default entity-tracking-range in spigot.yml
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.getUniqueId().equals(trackedPlayer.getUniqueId()) )
                 continue;
-            if (!player.getWorld().equals(trackedPlayer.getWorld()) || player.getLocation().distance(trackedPlayer.getLocation()) > viewDist) {
+            if (!player.getWorld().equals(trackedPlayer.getWorld()) || !trackedPlayer.getTrackedBy().contains(player)) {
                 // left visibility
                 if (activePlayers.contains(player)) {
                     remove(player);
