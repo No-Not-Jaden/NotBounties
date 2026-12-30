@@ -7,7 +7,9 @@ import me.jadenp.notbounties.data.Setter;
 import me.jadenp.notbounties.data.player_data.ImpersistentPlayerData;
 import me.jadenp.notbounties.data.player_data.PlayerData;
 import me.jadenp.notbounties.features.settings.databases.BountySortType;
+import me.jadenp.notbounties.features.settings.databases.DatabaseOperation;
 import me.jadenp.notbounties.features.settings.databases.Databases;
+import me.jadenp.notbounties.features.settings.databases.VoidDatabaseOperation;
 import me.jadenp.notbounties.features.settings.display.BountyHunt;
 import me.jadenp.notbounties.features.settings.immunity.ImmunityManager;
 import me.jadenp.notbounties.features.settings.money.ExcludedItemException;
@@ -44,6 +46,8 @@ import org.jetbrains.annotations.NotNull;
 import java.io.File;
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 import static me.jadenp.notbounties.features.ConfigOptions.runGUIPluginCommand;
 import static me.jadenp.notbounties.features.ConfigOptions.saveConfigurationSection;
@@ -56,6 +60,7 @@ public class GUI implements Listener {
     private static final String[] allowedPausedGUIs = new String[]{"bounty-gui", "leaderboard", "view-bounty", "selection-gui"};
     private static final String GENERAL_CURRENCY_ITEM_NAME = "general-currency-item";
     private static final Map<String, CustomItem> customItems = new HashMap<>();
+    private static long GUI_TIMEOUT_MS = 1000L;
 
     public static void loadConfiguration(YamlConfiguration guiConfig) throws IOException {
         NotBounties bounties = NotBounties.getInstance();
@@ -755,6 +760,7 @@ public class GUI implements Listener {
 
     @EventHandler
     public void onGUIClose(InventoryCloseEvent event) {
+        ImpersistentPlayerData.get(event.getPlayer().getUniqueId()).setLastGUIClick(0); // reset GUI timeout on close
         String title = CompatabilityUtils.getTitle(event);
 
         if (playerInfo.containsKey(event.getPlayer().getUniqueId()) && playerInfo.get(event.getPlayer().getUniqueId()).title().equals(title)) {
@@ -860,16 +866,40 @@ public class GUI implements Listener {
             Messages.parse(LanguageOptions.getMessage("refund-reason-gui-shutdown"), MessageContext.builder().withPrefix(false).receiver(player).build()).thenAccept(message -> BountyManager.refundPlayer(player.getUniqueId(), 0, addedItems, message));
     }
 
+    /**
+     * Execute a click action that required an async request.
+     * When the request completes, the action is executed on the player's thread.
+     * The player's GUI click timeout variable is set while the request is completing.
+     * @param clickPlayer The player than is executing the action.
+     * @param dataRequest The data that is being requested.
+     * @param action The action to be executed with the data.
+     * @param <T> Type of data being requested.
+     */
+    private <T> void runAsyncClickAction(Player clickPlayer, CompletableFuture<T> dataRequest, Function<T, Void> action) {
+        // Set timeout, so additional clicks are not registered until this is complete or the timeout is reached
+        ImpersistentPlayerData.get(clickPlayer.getUniqueId()).setLastGUIClick(System.currentTimeMillis());
+        // Run data request operation and return to the player's thread after (main thread on spigot)
+        dataRequest.thenAccept(result -> NotBounties.getServerImplementation().entity(clickPlayer).run(() -> {
+            // Reset timeout
+            ImpersistentPlayerData.get(clickPlayer.getUniqueId()).setLastGUIClick(0);
+            // Execute click action if the player is still online
+            if (clickPlayer.isOnline())
+                action.apply(result);
+        }));
+    }
+
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
-            if (!playerInfo.containsKey(event.getWhoClicked().getUniqueId())) // check if they are in a NotBounties GUI
+        Player clickPlayer = (Player) event.getWhoClicked();
+            if (!playerInfo.containsKey(clickPlayer.getUniqueId())) // check if they are in a NotBounties GUI
                 return;
             // TODO: some actions may need to be run async. Block any additional gui clicks until the first is completed or times out.
 
-            PlayerGUInfo info = playerInfo.get(event.getWhoClicked().getUniqueId());
+            PlayerGUInfo info = playerInfo.get(clickPlayer.getUniqueId());
             GUIOptions gui = getGUI(info.guiType());
+            ImpersistentPlayerData playerData = ImpersistentPlayerData.get(clickPlayer.getUniqueId());
 
-            if (gui == null || event.getRawSlot() == -999)
+            if (gui == null || event.getRawSlot() == -999 || System.currentTimeMillis() - playerData.getLastGUIClick() < GUI_TIMEOUT_MS)
                 return;
             String guiType = gui.getType();
             event.setCancelled(true);
@@ -886,78 +916,92 @@ public class GUI implements Listener {
                     playerUUID = playerItem.getUuid();
                     playerName = playerItem.getName();
                 } else {
-                    playerUUID = event.getWhoClicked().getUniqueId();
+                    playerUUID = clickPlayer.getUniqueId();
                     playerName = LoggedPlayers.getPlayerName(playerUUID);
                 }
                 switch (guiType) {
                     case "bounty-gui":
                         // do click actions
-                        Bounty bounty = BountyManager.getBounty(playerUUID);
-                        if (bounty != null) {
-                            GUIClicks.runClickActions((Player) event.getWhoClicked(), bounty, event.getClick());
-                        } else {
-                            openGUI((Player) event.getWhoClicked(), "bounty-gui", playerInfo.get(event.getWhoClicked().getUniqueId()).page());
-                        }
+                        runAsyncClickAction(clickPlayer, DataManager.getBountyAsync(playerUUID), bounty -> {
+                            if (bounty != null) {
+                                GUIClicks.runClickActions(clickPlayer, bounty, event.getClick());
+                            } else {
+                                openGUI(clickPlayer, "bounty-gui", info.page());
+                            }
+                            return null;
+                        });
+
                         break;
                     case "view-bounty":
                         // player is the setter that was clicked
                         if (event.getWhoClicked().hasPermission(NotBounties.getAdminPermission()) && info.data() != null && info.data().length > 0 && info.data()[0] instanceof UUID uuid) {
-                            Bounty viewedBounty = BountyManager.getBounty(uuid);
-                            if (viewedBounty != null) {
-                                // bounty is valid
-                                if (event.isRightClick()) {
-                                    event.getWhoClicked().closeInventory();
-                                    String messageText = LanguageOptions.parse(LanguageOptions.getMessage("edit-setter-clickable").replace("{player}", playerName).replace("{receiver}", viewedBounty.getName()), (OfflinePlayer) event.getWhoClicked());
-                                    TextComponent message = Messages.getTextComponent(messageText);
-                                    TextComponent prefix = Messages.getTextComponent(LanguageOptions.parse(LanguageOptions.getPrefix(), (OfflinePlayer) event.getWhoClicked()));
-                                    message.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(messageText)));
-                                    message.setClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " edit " + viewedBounty.getName() + " from " + playerName + " "));
-                                    prefix.addExtra(message);
-                                    event.getWhoClicked().spigot().sendMessage(prefix);
-                                } else if (event.isLeftClick()) {
-                                    event.getWhoClicked().closeInventory();
-                                    Bukkit.dispatchCommand(event.getWhoClicked(), ConfigOptions.getPluginBountyCommands().getFirst() + " remove " + viewedBounty.getName() + " from " + playerName);
+                            runAsyncClickAction(clickPlayer, DataManager.getBountyAsync(uuid), viewedBounty -> {
+                                if (viewedBounty != null) {
+                                    // bounty is valid
+                                    if (event.isRightClick()) {
+                                        event.getWhoClicked().closeInventory();
+                                        CompletableFuture<TextComponent> message = Messages.getTextComponent(LanguageOptions.getMessage("edit-setter-clickable"),
+                                                MessageContext.builder()
+                                                .placeholder("player", playerName)
+                                                .placeholder("receiver", viewedBounty.getName())
+                                                .receiver(clickPlayer).build()
+                                        );
+                                        message.thenAccept(msg -> {
+                                            msg.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(msg.getText())));
+                                            msg.setClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " edit " + viewedBounty.getName() + " from " + playerName + " "));
+                                            NotBounties.getServerImplementation().entity(clickPlayer).run(() -> clickPlayer.spigot().sendMessage(msg));
+                                        });
+                                    } else if (event.isLeftClick()) {
+                                        event.getWhoClicked().closeInventory();
+                                        Bukkit.dispatchCommand(event.getWhoClicked(), ConfigOptions.getPluginBountyCommands().getFirst() + " remove " + viewedBounty.getName() + " from " + playerName);
+                                    }
+                                } else {
+                                    // no longer has a bounty
+                                    openGUI((Player) event.getWhoClicked(), "bounty-gui", 1);
+                                    Messages.send(clickPlayer, LanguageOptions.getMessage("no-bounty"), MessageContext.builder().receiver(Bukkit.getOfflinePlayer(uuid)).build());
                                 }
-                            } else {
-                                // no longer has a bounty
-                                openGUI((Player) event.getWhoClicked(), "bounty-gui", 1);
-                                event.getWhoClicked().sendMessage(LanguageOptions.parse(LanguageOptions.getPrefix() + LanguageOptions.getMessage("no-bounty"), Bukkit.getOfflinePlayer(uuid)));
-                            }
+                                return null;
+                            });
                         }
+
                         break;
                     case "set-bounty":
                         if (NumberFormatting.isBountyItemsDefaultGUI()) {
-                            openGUI((Player) event.getWhoClicked(), "bounty-item-select", 1, playerUUID);
+                            openGUI(clickPlayer, "bounty-item-select", 1, playerUUID);
                         } else {
-                            openGUI((Player) event.getWhoClicked(), "select-price", (long) ConfigOptions.getMoney().getMinBounty(), playerUUID.toString());
+                            openGUI(clickPlayer, "select-price", (long) ConfigOptions.getMoney().getMinBounty(), playerUUID.toString());
                         }
                         break;
                     case "bounty-hunt-player":
-                        openGUI((Player) event.getWhoClicked(), "bounty-hunt-time", BountyHunt.getMinimumMinutes(), playerUUID);
+                        openGUI(clickPlayer, "bounty-hunt-time", BountyHunt.getMinimumMinutes(), playerUUID);
                         break;
                     case "set-whitelist":
-                        Set<UUID> whitelist = DataManager.getPlayerData(event.getWhoClicked().getUniqueId()).getWhitelist().getList();
-                        if (!whitelist.remove(playerUUID)) {
-                            if (whitelist.size() < 10)
-                                whitelist.add(playerUUID);
-                            else
-                                event.getWhoClicked().sendMessage(LanguageOptions.parse(LanguageOptions.getPrefix() + LanguageOptions.getMessage("whitelist-max"), (Player) event.getWhoClicked()));
-                        }
-                        openGUI((Player) event.getWhoClicked(), "set-whitelist", 1, info.data());
+                        runAsyncClickAction(clickPlayer, DataManager.getPlayerDataAsync(clickPlayer.getUniqueId()), pd -> {
+                            Set<UUID> whitelist = pd.getWhitelist().getList();
+                            if (!whitelist.remove(playerUUID)) {
+                                if (whitelist.size() < 10)
+                                    whitelist.add(playerUUID);
+                                else
+                                    Messages.send(clickPlayer, LanguageOptions.getMessage("whitelist-max"), MessageContext.builder().receiver(clickPlayer).build());
+                            }
+                            openGUI((Player) event.getWhoClicked(), "set-whitelist", 1, info.data());
+                            return null;
+                        });
+
                         break;
                     case "select-price":
-                        runGUIPluginCommand((Player) event.getWhoClicked(), playerName + " " + info.page());
+                        runGUIPluginCommand(clickPlayer, playerName + " " + info.page());
                         if (!ConfigOptions.isBountyConfirmation())
                             event.getWhoClicked().closeInventory();
                         break;
                     case "bounty-hunt-time":
-                        runGUIPluginCommand((Player) event.getWhoClicked(), "hunt " + playerName + " " + info.page());
+                        runGUIPluginCommand(clickPlayer, "hunt " + playerName + " " + info.page());
                         event.getWhoClicked().closeInventory();
                         break;
                     case "bounty-item-select":
                         if (!gui.getPlayerSlots().isEmpty() && event.getRawSlot() == gui.getPlayerSlots().getFirst()) {
                             // set bounty
-                            ActionCommands.executeCommands((Player) event.getWhoClicked(), new ArrayList<>(Collections.singletonList("[p] " + ConfigOptions.getPluginBountyCommands().get(0) + " {data} --confirm")));
+                            ActionCommands.executeCommands((Player) event.getWhoClicked(), new ArrayList<>(Collections.singletonList("[p] " + ConfigOptions.getPluginBountyCommands().getFirst() + " {data} --confirm")));
                         }
                         break;
                     default:
@@ -978,13 +1022,13 @@ public class GUI implements Listener {
                 }
                 if (customItem == null) {
                     // If in the bounty item select inventory, allow user to move non-custom items around and not the first player slot
-                    if (guiType.equals("bounty-item-select") && (bottomInventory || (!gui.getPlayerSlots().isEmpty() && event.getRawSlot() != gui.getPlayerSlots().get(0)))) {
+                    if (guiType.equals("bounty-item-select") && (bottomInventory || (!gui.getPlayerSlots().isEmpty() && event.getRawSlot() != gui.getPlayerSlots().getFirst()))) {
                         event.setCancelled(false);
                         if (event.getCurrentItem() != null) {
                             try {
                                 NumberFormatting.getItemValue(event.getCurrentItem());
                             } catch (ExcludedItemException e) {
-                                event.getWhoClicked().sendMessage(LanguageOptions.parse(LanguageOptions.getPrefix() + LanguageOptions.getMessage("excluded-bounty-item").replace("{material}", e.getMessage()), (OfflinePlayer) event.getWhoClicked()));
+                                Messages.send(clickPlayer, LanguageOptions.getMessage("excluded-bounty-item"), MessageContext.builder().placeholder("material", e.getMessage()).receiver(clickPlayer).build());
                                 event.setCancelled(true);
                                 return;
                             }

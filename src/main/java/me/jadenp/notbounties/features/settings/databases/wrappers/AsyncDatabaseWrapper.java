@@ -24,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
  *
  */
 public class AsyncDatabaseWrapper extends NotBountiesDatabase {
+    // TODO: if multiple requests come for the same item, hold all except 1 and return that result to all when it comes back
 
     private final NotBountiesDatabase database;
     private static final long MIN_UPDATE_INTERVAL = 20000L; // the minimum amount of time between database updates

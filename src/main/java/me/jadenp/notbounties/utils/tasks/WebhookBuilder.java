@@ -18,7 +18,6 @@ import java.net.URISyntaxException;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Stream;
 
 public class WebhookBuilder extends CancelableTask{
     private final Webhook webhook;
@@ -66,9 +65,7 @@ public class WebhookBuilder extends CancelableTask{
         if (sendEmbed) {
             sendEmbedMessage(username, content, imageURL, avatarURL);
         } else {
-            CompletableFuture.allOf(username, content).thenAccept(v -> {
-                sendWebhook(null, username.join(), avatarURL, content.join());
-            });
+            CompletableFuture.allOf(username, content).thenAccept(v -> sendWebhook(null, username.join(), avatarURL, content.join()));
         }
 
 
@@ -78,9 +75,9 @@ public class WebhookBuilder extends CancelableTask{
         CompletableFuture<String> title = Messages.parse(webhook.getTitle(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
         CompletableFuture<String> description = Messages.parse(webhook.getDescription(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
         CompletableFuture<String> footer = Messages.parse(webhook.getFooterText(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
-        List<CompletableFuture<String>> contentNames = Messages.parse(webhook.getContent().stream().map(WebhookField::getName).toList(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
-        List<CompletableFuture<String>> contentValues = Messages.parse(webhook.getContent().stream().map(WebhookField::getValue).toList(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
-        CompletableFuture.allOf(Stream.of(List.of(title, description, footer, username, content), contentNames, contentValues).flatMap(List::stream).toArray(CompletableFuture[]::new)).thenAccept(v -> {
+        CompletableFuture<List<String>> contentNames = Messages.parse(webhook.getContent().stream().map(WebhookField::getName).toList(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+        CompletableFuture<List<String>> contentValues = Messages.parse(webhook.getContent().stream().map(WebhookField::getValue).toList(), MessageContext.builder().player(player).amount(amount).bounty(total).receiver(Bukkit.getOfflinePlayer(receiver)).build());
+        CompletableFuture.allOf(title, description, footer, username, content, contentNames, contentValues).thenAccept(v -> {
             DiscordWebhook.EmbedObject embed = new DiscordWebhook.EmbedObject()
                     .setTitle(ChatColor.stripColor(title.join()))
                     .setDescription(ChatColor.stripColor(description.join()))
@@ -88,8 +85,8 @@ public class WebhookBuilder extends CancelableTask{
                     .setFooter(ChatColor.stripColor(footer.join()), webhook.getFooterURL());
             for (int i = 0; i < webhook.getContent().size(); i++) {
                 embed.addField(
-                        ChatColor.stripColor(contentNames.get(i).join()),
-                        ChatColor.stripColor(contentValues.get(i).join()),
+                        ChatColor.stripColor(contentNames.join().get(i)),
+                        ChatColor.stripColor(contentValues.join().get(i)),
                         webhook.getContent().get(i).isInline()
                 );
             }

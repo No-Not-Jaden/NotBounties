@@ -20,10 +20,7 @@ import me.jadenp.notbounties.utils.DataManager;
 import me.jadenp.notbounties.utils.LoggedPlayers;
 import me.jadenp.notbounties.features.settings.auto_bounties.Prompt;
 import me.jadenp.notbounties.features.settings.integrations.external_api.PlaceholderAPIClass;
-import org.bukkit.Bukkit;
-import org.bukkit.Material;
-import org.bukkit.OfflinePlayer;
-import org.bukkit.Sound;
+import org.bukkit.*;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.ItemStack;
@@ -33,11 +30,12 @@ import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 import static me.jadenp.notbounties.features.settings.money.NumberFormatting.*;
 import static me.jadenp.notbounties.ui.gui.GUI.*;
 
-public class ActionCommands {
+public class ActionCommands { // TODO: refractor duplicate code
     private static List<String> bountyClaimCommands;
     private static List<String> bigBountyCommands;
     private static List<String> bountySetCommands;
@@ -58,46 +56,63 @@ public class ActionCommands {
         ActionCommands.bountyQuitCommands = bountyQuitCommands;
     }
 
-    public static void executeBountyRemove(UUID uuid) {
-        Bounty bounty = BountyManager.getBounty(uuid);
-        Player player = Bukkit.getPlayer(uuid);
-        NotBounties.getServerImplementation().global().run(() -> {
-            for (String command : bountyRemoveCommands) {
-                execute(player, player, bounty, command, uuid);
-            }
-        });
+    public static void executeBountyRemove(UUID uuid, Bounty bounty) {
+        List<CommandOptions> options = new ArrayList<>();
+        for (String command : bountyRemoveCommands) {
+            CommandOptions commandOptions = new CommandOptions(uuid, command);
+            commandOptions.setBounty(bounty);
+            options.add(commandOptions);
+        }
+        commandPreprocess(options);
     }
 
     public static void executeBountyJoin(Player player, Bounty bounty) {
-        NotBounties.getServerImplementation().entity(player).runDelayed(() -> {
-            for (String command : bountyJoinCommands) {
-                execute(player, player, bounty, command, player.getUniqueId());
-            }
-        }, 10);
+        NotBounties.getServerImplementation().entity(player).runDelayed(() ->
+                commandPreprocess(bountyJoinCommands.stream().map(command -> {
+                    CommandOptions commandOptions = new CommandOptions(player.getUniqueId(), command);
+                    commandOptions.setBounty(bounty);
+                    commandOptions.setPlayer(player);
+                    return commandOptions;
+                }
+        ).toList()), 10);
     }
 
     public static void executeBountyQuit(Player player, Bounty bounty) {
-        NotBounties.getServerImplementation().global().run(() -> {
-            for (String command : bountyQuitCommands) {
-                execute(player, player, bounty, command, player.getUniqueId());
-            }
-        });
+        commandPreprocess(
+                bountyQuitCommands.stream().map(command -> {
+                    CommandOptions commandOptions = new CommandOptions(player.getUniqueId(), command);
+                    commandOptions.setBounty(bounty);
+                    commandOptions.setPlayer(player);
+                    return commandOptions;
+                }).toList()
+        );
     }
 
     public static void executeBountyClaim(Player player, Player killer, Bounty bounty) {
         NotBounties.getServerImplementation().entity(player).runDelayed(task -> {
-            for (String command : bountyClaimCommands) {
-                execute(player, killer, bounty, command, player.getUniqueId());
-            }
+            commandPreprocess(
+                    bountyClaimCommands.stream().map(command -> {
+                        CommandOptions commandOptions = new CommandOptions(player.getUniqueId(), command);
+                        commandOptions.setBounty(bounty);
+                        commandOptions.setPlayer(player);
+                        commandOptions.setKiller(killer);
+                        return commandOptions;
+                    }).toList()
+            );
         }, 10);
     }
 
     public static void executeBountySet(UUID receiver, Player setter, Bounty bounty) {
         NotBounties.getServerImplementation().entity(setter).runDelayed(task -> {
-            for (String command : bountySetCommands) {
-                command = command.replace("{receiver}", LoggedPlayers.getPlayerName(receiver));
-                execute(Bukkit.getPlayer(receiver), setter, bounty, command, receiver);
-            }
+            // This might get executed on the receiver's thread later if they are online. Dont think it matters
+            commandPreprocess(
+                    bountySetCommands.stream().map(command -> {
+                        CommandOptions commandOptions = new CommandOptions(receiver, command);
+                        commandOptions.setBounty(bounty);
+                        commandOptions.setKiller(setter);
+                        return commandOptions;
+                    }).toList()
+            );
         }, 10);
     }
 
@@ -112,62 +127,154 @@ public class ActionCommands {
      * @param commands Commands to run.
      */
     public static void executeCommands(Player player, Player killer, List<String> commands) {
-        Bounty bounty = BountyManager.getBounty(killer.getUniqueId());
-        NotBounties.getServerImplementation().entity(player).run(() -> {
-            for (String command : commands) {
-                execute(player, killer, bounty, command, player.getUniqueId());
-            }
-        });
+        commandPreprocess(
+                commands.stream().map(command -> {
+                    CommandOptions commandOptions = new CommandOptions(player.getUniqueId(), command);
+                    commandOptions.setPlayer(player);
+                    commandOptions.setKiller(killer);
+                    return commandOptions;
+                }).toList()
+        );
     }
 
     public static void executeBigBounty(Player player, Bounty bounty) {
         NotBounties.getServerImplementation().entity(player).runDelayed(task -> {
-            for (String command : bigBountyCommands) {
-                execute(player, player, bounty, command, player.getUniqueId());
-            }
+            commandPreprocess(
+                    bigBountyCommands.stream().map(command -> {
+                        CommandOptions commandOptions = new CommandOptions(player.getUniqueId(), command);
+                        commandOptions.setBounty(bounty);
+                        commandOptions.setPlayer(player);
+                        return commandOptions;
+                    }).toList()
+            );
         }, 10);
     }
 
-    // <TODO> move some string parsing to LanguageOptions.parse</TODO>
-    private static void execute(@Nullable Player player, @Nullable Player killer, @Nullable Bounty bounty, String command, UUID playerUUID) {
-        if (command.isEmpty())
-            return;
-        String playerName = LoggedPlayers.getPlayerName(playerUUID);
-        NotBounties.debugMessage("Executing Command for " + playerName + " : " + command, false);
-        PlayerGUInfo info = null;
-        if (player != null)
-            info = playerInfo.containsKey(player.getUniqueId()) ? playerInfo.get(player.getUniqueId()) : new PlayerGUInfo(1, 1, "", new Object[0], new ArrayList<>(), "");
-        double totalBounty = bounty != null ? bounty.getTotalDisplayBounty() : 0;
-        double bountyCurrency = bounty != null ? bounty.getTotalBounty() : 0;
-        double bountyItemValues = 0;
-        if (bounty != null) {
-            try {
-                bountyItemValues = NumberFormatting.getTotalValue(bounty.getTotalItemBounty());
-            } catch (ExcludedItemException ignored) {
-                // no value for items
+    private static class CommandOptions {
+        private String command;
+        private Bounty bounty;
+        private Player player;
+        private Player killer;
+        private final UUID playerUUID;
+
+        public CommandOptions(UUID playerUUID, String command) {
+            this.playerUUID = playerUUID;
+            this.command = command;
+        }
+
+        public String getCommand() {
+            return command;
+        }
+
+        public void setCommand(String command) {
+            this.command = command;
+        }
+
+        public Bounty getBounty() {
+            return bounty;
+        }
+
+        public void setBounty(Bounty bounty) {
+            this.bounty = bounty;
+        }
+
+        public Player getPlayer() {
+            return player;
+        }
+
+        public void setPlayer(Player player) {
+            this.player = player;
+        }
+
+        public Player getKiller() {
+            return killer;
+        }
+
+        public void setKiller(Player killer) {
+            this.killer = killer;
+        }
+
+        public UUID getPlayerUUID() {
+            return playerUUID;
+        }
+    }
+    
+    private static MessageContext buildPreprocessContext(CommandOptions options) {
+        double totalBounty = options.bounty != null ? options.bounty.getTotalDisplayBounty() : 0;
+        return MessageContext.builder()
+                .withPrefix(false)
+                .withPlayerPrefix(false)
+                .withPlayerSuffix(false)
+                .player(options.player)
+                .player(options.playerUUID)
+                .receiver(options.player)
+                .killer(options.killer)
+                .bounty(options.bounty)
+                .placeholder("bounty", NumberFormatting.formatNumber(totalBounty)) // override default placeholder that adds additional formatting
+                .placeholder("amount", NumberFormatting.getValue(totalBounty))
+                .build();
+    }
+
+    private static void commandPreprocess(List<CommandOptions> commands) {
+        // check if any options are missing and generate
+        // List of everything we are waiting on before we can execute the command
+        List<CompletableFuture<?>> futures = new ArrayList<>();
+        for (CommandOptions command : commands) {
+            if (command.getCommand() == null)
+                continue;
+            if (command.getPlayer() == null)
+                command.setPlayer(Bukkit.getPlayer(command.getPlayerUUID()));
+            if (command.getKiller() == null)
+                command.setKiller(command.getPlayer());
+            if (command.getBounty() == null) {
+                futures.add(DataManager.getBountyAsync(command.getPlayerUUID()).thenApplyAsync(bounty -> {
+                    command.setBounty(bounty);
+                    return Messages.parse(command.getCommand(), buildPreprocessContext(command)).thenAccept(command::setCommand).join();
+                }));
+            } else {
+                futures.add(Messages.parse(command.getCommand(), buildPreprocessContext(command)).thenAccept(command::setCommand));
             }
         }
-        String bountyItems = bounty != null ? NumberFormatting.listItems(bounty.getTotalItemBounty(), ':') : "";
-        String killerName = killer != null ? killer.getName() : "";
+        // Wait for all futures to be completed
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).thenAccept(v -> {
+            // Execute commands on player's thread or global thread if player is null
+            // If we aren't on folia, just use the global thread
+            // If we are on folia, group the commands by player and execute them together. Keep order
+            // TODO
 
-        command = command.replace("{viewer}", playerName)
-                .replace("{player}", playerName).replace("{player_displayname}", LoggedPlayers.getDisplayName(player))
-                .replace("{killer}", (killerName)).replace("{killer_displayname}", LoggedPlayers.getDisplayName(killer))
-                .replace("{amount}", (NumberFormatting.getValue(totalBounty)))
-                .replace("{bounty}", (NumberFormatting.formatNumber(totalBounty)))
-                .replace("{bounty_currency}", (NumberFormatting.formatNumber(bountyCurrency)))
-                .replace("{bounty_item_values}", (NumberFormatting.formatNumber(bountyItemValues)))
-                .replace("{bounty_items}", (bountyItems))
-                .replace("{cost}", (NumberFormatting.getCurrencyPrefix() + NumberFormatting.formatNumber(totalBounty) + NumberFormatting.getCurrencySuffix()));
-        if (info != null)
-            command = command.replace("{page}", info.page() + "")
-                    .replace("{gui}", info.guiType());
-        command = command.replace("{min_bounty}", getValue(ConfigOptions.getMoney().getMinBounty()));
-        if (info != null && info.data().length > 0) {
-            assert player != null;
+        });
+    }
+    
+    private static void execute(CommandOptions options) {
+        if (options.getCommand() == null || options.getCommand().isEmpty())
+            return;
+        String playerName = LoggedPlayers.getPlayerName(options.playerUUID);
+        NotBounties.debugMessage("Executing Command for " + playerName + " : " + options.command, false);
+        
+        if (isCommandCanceled(options)) {
+            NotBounties.debugMessage("Command canceled", false);
+            return;
+        }
+
+        parseGUInfo(options);
+
+        NotBounties.debugMessage("Parsed Action: \"" + options.command + "\"", false);
+    }
+    
+    private static void parseGUInfo(CommandOptions options) {
+        PlayerGUInfo info = playerInfo.get(options.playerUUID); // may be null if the player isn't in a GUI
+        Player player = options.player;
+        if (info == null || player == null)
+            return;
+        
+        String command = options.command;
+        command = command
+                .replace("{page}", info.page() + "")
+                .replace("{gui}", info.guiType());
+        if (info.data().length > 0) {
             Object[] data = info.data();
             if (info.guiType().equals("bounty-item-select") && CompatabilityUtils.getTitle(player).equals(info.title())) {
-                // update data with current item contentse
+                // update data with current item contents
                 GUIOptions guiOptions = GUI.getGUI("bounty-item-select");
                 if (guiOptions == null)
                     return; // this shouldn't be reached
@@ -206,64 +313,65 @@ public class ActionCommands {
                 }
             }
             command = command.replace("{data}", (builder.toString()));
-
         }
-
-
-
+        
         // check for {slot<x>}
-        if (player != null) {
-            while (CompatabilityUtils.getType(player) != InventoryType.CRAFTING && command.contains("{slot") && command.substring(command.indexOf("{slot")).contains("}")) {
-                String replacement = "";
-                try {
-                    int slot = Integer.parseInt(command.substring(command.indexOf("{slot") + 5, command.substring(command.indexOf("{slot")).indexOf("}") + command.substring(0, command.indexOf("{slot")).length()));
-                    ItemStack item = CompatabilityUtils.getTopInventory(player).getContents()[slot];
-                    if (item != null) {
-                        if (item.getType() == Material.PLAYER_HEAD) {
-                            if (info != null && !info.guiType().isEmpty()) {
-                                GUIOptions guiOptions = GUI.getGUI(info.guiType());
-                                if (guiOptions != null) {
-                                    if (guiOptions.getPlayerSlots().contains(slot) && info.displayItems().get(guiOptions.getPlayerSlots().indexOf(slot)) instanceof PlayerItem playerItem) {
-                                        replacement = playerItem.getName();
-                                    }
-                                } else {
-                                    plugin.getLogger().warning("Invalid player for slot " + slot);
+        while (CompatabilityUtils.getType(player) != InventoryType.CRAFTING && command.contains("{slot") && command.substring(command.indexOf("{slot")).contains("}")) {
+            String replacement = "";
+            try {
+                int slot = Integer.parseInt(command.substring(command.indexOf("{slot") + 5, command.substring(command.indexOf("{slot")).indexOf("}") + command.substring(0, command.indexOf("{slot")).length()));
+                ItemStack item = CompatabilityUtils.getTopInventory(player).getContents()[slot];
+                if (item != null) {
+                    if (item.getType() == Material.PLAYER_HEAD) {
+                        if (!info.guiType().isEmpty()) {
+                            GUIOptions guiOptions = GUI.getGUI(info.guiType());
+                            if (guiOptions != null) {
+                                if (guiOptions.getPlayerSlots().contains(slot) && info.displayItems().get(guiOptions.getPlayerSlots().indexOf(slot)) instanceof PlayerItem playerItem) {
+                                    replacement = playerItem.getName();
                                 }
                             } else {
                                 plugin.getLogger().warning("Invalid player for slot " + slot);
                             }
-                        }
-                        if (replacement.isEmpty()) {
-                            ItemMeta meta = item.getItemMeta();
-                            if (meta != null)
-                                replacement = meta.getDisplayName();
+                        } else {
+                            plugin.getLogger().warning("Invalid player for slot " + slot);
                         }
                     }
-                } catch (NumberFormatException e) {
-                    plugin.getLogger().warning("Error getting slot in command: \n" + command);
+                    if (replacement.isEmpty()) {
+                        ItemMeta meta = item.getItemMeta();
+                        if (meta != null)
+                            replacement = meta.getDisplayName();
+                    }
                 }
-                command = command.substring(0, command.indexOf("{slot")) + replacement + command.substring(command.substring(command.indexOf("{slot")).indexOf("}") + command.substring(0, command.indexOf("{slot")).length() + 1);
+            } catch (NumberFormatException e) {
+                plugin.getLogger().warning("Error getting slot in command: \n" + command);
             }
+            command = command.substring(0, command.indexOf("{slot")) + replacement + command.substring(command.substring(command.indexOf("{slot")).indexOf("}") + command.substring(0, command.indexOf("{slot")).length() + 1);
         }
-
+        
         // check for {player<x>}
-        if (info != null) {
-            while (command.contains("{player") && command.substring(command.indexOf("{player")).contains("}")) {
-                String replacement = "";
-                String slotString = command.substring(command.indexOf("{player") + 7, command.substring(command.indexOf("{player")).indexOf("}") + command.substring(0, command.indexOf("{player")).length());
-                try {
-                    int slot = Integer.parseInt(slotString);
-                    if (info.displayItems().size() > slot - 1 && info.displayItems().get(slot - 1) instanceof PlayerItem playerItem) {
-                        replacement = playerItem.getName();
-                    }
-                } catch (NumberFormatException e) {
-                    plugin.getLogger().warning("Error getting player in command: \n" + command);
+        while (command.contains("{player") && command.substring(command.indexOf("{player")).contains("}")) {
+            String replacement = "";
+            String slotString = command.substring(command.indexOf("{player") + 7, command.substring(command.indexOf("{player")).indexOf("}") + command.substring(0, command.indexOf("{player")).length());
+            try {
+                int slot = Integer.parseInt(slotString);
+                if (info.displayItems().size() > slot - 1 && info.displayItems().get(slot - 1) instanceof PlayerItem playerItem) {
+                    replacement = playerItem.getName();
                 }
-                command = command.replace(("{player" + slotString + "}"), (replacement));
+            } catch (NumberFormatException e) {
+                plugin.getLogger().warning("Error getting player in command: \n" + command);
             }
+            command = command.replace(("{player" + slotString + "}"), (replacement));
         }
-
-        boolean canceled = false;
+        
+        options.setCommand(command);
+    }
+    
+    private static boolean isCommandCanceled(CommandOptions options) {
+        String command = options.command;
+        double totalBounty = options.bounty != null ? options.bounty.getTotalDisplayBounty() : 0;
+        Player player = options.player;
+        Player killer = options.killer;
+        
         int loops = 100; // to stop an infinite loop if the command isn't formatted correctly
         while (command.startsWith("<(") || command.startsWith(">(") || command.startsWith("@(") || command.startsWith("!@(") || command.startsWith("~player(") || command.startsWith("~killer(") || (player != null && killer != null && player.getUniqueId().equals(killer.getUniqueId()) && (command.startsWith("@") || command.startsWith("!@")))) {
             if (command.startsWith("<(") && command.contains(") ")) {
@@ -275,7 +383,7 @@ public class ActionCommands {
                 }
                 command = command.substring(command.indexOf(") ") + 2);
                 if (totalBounty >= amount)
-                    canceled = true;
+                    return true;
             } else if (command.startsWith(">(") && command.contains(") ")) {
                 double amount;
                 try {
@@ -285,69 +393,74 @@ public class ActionCommands {
                 }
                 command = command.substring(command.indexOf(") ") + 2);
                 if (totalBounty <= amount)
-                    canceled = true;
+                    return true;
             }
 
             if (command.startsWith("@(player)") && player != null) {
                 String permission = command.substring(9, command.indexOf(" "));
                 if (!player.hasPermission(permission))
-                    canceled = true;
+                    return true;
                 command = command.substring(command.indexOf(" ") + 1);
             } else if (command.startsWith("!@(player)") && player != null) {
                 String permission = command.substring(10, command.indexOf(" "));
                 if (player.hasPermission(permission))
-                    canceled = true;
+                    return true;
                 command = command.substring(command.indexOf(" ") + 1);
             } else if (command.startsWith("@(killer)") && killer != null) {
                 String permission = command.substring(9, command.indexOf(" "));
                 if (!killer.hasPermission(permission))
-                    canceled = true;
+                    return true;
                 command = command.substring(command.indexOf(" ") + 1);
             } else if (command.startsWith("!@(killer)") && killer != null) {
                 String permission = command.substring(10, command.indexOf(" "));
                 if (killer.hasPermission(permission))
-                    canceled = true;
+                    return true;
                 command = command.substring(command.indexOf(" ") + 1);
             } else if (player != null && killer != null && player.getUniqueId().equals(killer.getUniqueId())) {
                 if (command.startsWith("@")) {
                     String permission = command.substring(1, command.indexOf(" "));
                     if (!player.hasPermission(permission))
-                        canceled = true;
+                        return true;
                     command = command.substring(command.indexOf(" ") + 1);
                 } else if (command.startsWith("!@")) {
                     String permission = command.substring(2, command.indexOf(" "));
                     if (player.hasPermission(permission))
-                        canceled = true;
+                        return true;
                     command = command.substring(command.indexOf(" ") + 1);
                 }
             }
 
             if (command.startsWith("~player(") && command.contains(") ")) {
-                OfflinePlayer player1 = player != null ? player : Bukkit.getOfflinePlayer(playerUUID);
+                OfflinePlayer player1 = player != null ? player : Bukkit.getOfflinePlayer(options.playerUUID);
                 String requirement = command.substring(8, command.indexOf(") "));
                 if (!isRequirementCompleted(requirement, player1))
-                    canceled = true;
+                    return true;
                 command = command.substring(command.indexOf(") ") + 2);
             } else if (killer != null && command.startsWith("~killer(") && command.contains(") ")) {
                 String requirement = command.substring(8, command.indexOf(") "));
                 if (!isRequirementCompleted(requirement, killer))
-                    canceled = true;
+                    return true;
                 command = command.substring(command.indexOf(") ") + 2);
             }
 
             if (loops == 0) {
                 plugin.getLogger().warning("Could not complete bounty claim command! A conditional is not formatted correctly!");
                 plugin.getLogger().warning("here -> " + command);
-                canceled = true;
+                return true;
             }
             loops--;
-            if (canceled)
-                break;
         }
-        if (canceled)
-            return;
+        options.setCommand(command);
+        return false;
+    }
 
-        NotBounties.debugMessage("Parsed Action: \"" + command + "\"", false);
+    // <TODO> move some string parsing to LanguageOptions.parse</TODO>
+    private static void executeAction(CommandOptions options) {
+
+        PlayerGUInfo info = playerInfo.get(options.playerUUID);
+        Player player = options.player;
+        Player killer = options.killer;
+        String command = options.command;
 
         if (player != null && (command.startsWith("[player] ") || command.startsWith("[p] "))) {
             if (ConfigOptions.getIntegrations().isPapiEnabled())
@@ -369,11 +482,7 @@ public class ActionCommands {
             Messages.send(killer, message, MessageContext.builder().receiver(killer).player(killer).build());
         } else if (command.startsWith("[broadcast] ")) {
             String message = command.substring(12);
-            for (Player p : Bukkit.getOnlinePlayers()) {
-                if (DataManager.getPlayerData(p.getUniqueId()).getBroadcastSettings() != PlayerData.BroadcastSettings.DISABLE) {
-                    Messages.send(p, message, MessageContext.builder().receiver(p).player(killer).build());
-                }
-            }
+            Messages.broadcastMessage(message, MessageContext.builder().receiver(player).player(killer).build(), null);
         } else if (player != null && command.startsWith("[sound_player] ")) {
             command = command.substring(15);
             double volume = 1;
@@ -391,19 +500,18 @@ public class ActionCommands {
                         volume = NumberFormatting.tryParse(command);
                     }
                 } catch (NumberFormatException e) {
-                    plugin.getLogger().warning("Unknown number for [sound_player] command in bounty-claim-commands : " + command);
+                    plugin.getLogger().warning("Unknown number for [sound_player] command : " + command);
                     return;
                 }
             } else {
                 sound = command;
             }
-            Sound realSound;
-            try {
-                realSound = Sound.valueOf(sound.toUpperCase());
-            } catch (IllegalArgumentException e) {
-                plugin.getLogger().warning("Unknown sound for [sound_player] command in bounty-claim-commands : " + sound);
+            Sound realSound = parseSound(sound);
+            if (realSound == null) {
+                plugin.getLogger().warning("Unknown sound for [sound_player] command : " + sound);
                 return;
             }
+
             player.playSound(player.getEyeLocation(), realSound, (float) volume, (float) pitch);
         } else if (killer != null && command.startsWith("[sound_killer] ")) {
             command = command.substring(15);
@@ -422,17 +530,15 @@ public class ActionCommands {
                         volume = NumberFormatting.tryParse(command);
                     }
                 } catch (NumberFormatException e) {
-                    plugin.getLogger().warning("Unknown number for [sound_killer] command in bounty-claim-commands : " + command);
+                    plugin.getLogger().warning("Unknown number for [sound_killer] command in : " + command);
                     return;
                 }
             } else {
                 sound = command;
             }
-            Sound realSound;
-            try {
-                realSound = Sound.valueOf(sound.toUpperCase());
-            } catch (IllegalArgumentException e) {
-                plugin.getLogger().warning("Unknown sound for [sound_killer] command in bounty-claim-commands : " + sound);
+            Sound realSound = parseSound(sound);
+            if (realSound == null) {
+                plugin.getLogger().warning("Unknown sound for [sound_killer] command : " + sound);
                 return;
             }
             killer.playSound(killer.getEyeLocation(), realSound, (float) volume, (float) pitch);
@@ -453,17 +559,15 @@ public class ActionCommands {
                         volume = NumberFormatting.tryParse(command);
                     }
                 } catch (NumberFormatException e) {
-                    plugin.getLogger().warning("Unknown number for [sound] command in bounty-claim-commands : " + command);
+                    plugin.getLogger().warning("Unknown number for [sound] command : " + command);
                     return;
                 }
             } else {
                 sound = command;
             }
-            Sound realSound;
-            try {
-                realSound = Sound.valueOf(sound.toUpperCase());
-            } catch (IllegalArgumentException e) {
-                plugin.getLogger().warning("Unknown sound for [sound] command in bounty-claim-commands : " + sound);
+            Sound realSound = parseSound(sound);
+            if (realSound == null) {
+                plugin.getLogger().warning("Unknown sound for [sound] command : " + sound);
                 return;
             }
             killer.getWorld().playSound(killer.getLocation(), realSound, (float) volume, (float) pitch);
@@ -508,7 +612,7 @@ public class ActionCommands {
                     // additional parameters present
                     // check if the current GUI already has the offline parameter
                     // if so, set the last argument to nothing to toggle it
-                    if (command.equalsIgnoreCase("offline") && info.data().length > 0 && info.data()[0] instanceof String && ((String) info.data()[0]).equalsIgnoreCase("offline")) {
+                    if (command.equalsIgnoreCase("offline") && info.data().length > 0 && info.data()[0] instanceof String data && data.equalsIgnoreCase("offline")) {
                         command = "";
                     }
                     openGUI(player, guiName, amount, command);
@@ -553,7 +657,7 @@ public class ActionCommands {
                     uuid = (String) info.data()[0];
                 } else {
                     if (gui != null)
-                        uuid = ((PlayerItem) info.displayItems().get(0)).getUuid().toString();
+                        uuid = ((PlayerItem) info.displayItems().getFirst()).getUuid().toString();
                     else
                         // select-price GUI hasn't been set up
                         uuid = DataManager.GLOBAL_SERVER_ID.toString();
@@ -566,7 +670,7 @@ public class ActionCommands {
                     uuid = (UUID) info.data()[0];
                 } else {
                     if (gui != null)
-                        uuid = ((PlayerItem) info.displayItems().get(0)).getUuid();
+                        uuid = ((PlayerItem) info.displayItems().getFirst()).getUuid();
                     else
                         // select-price GUI hasn't been set up
                         uuid = DataManager.GLOBAL_SERVER_ID;
@@ -619,7 +723,7 @@ public class ActionCommands {
                         uuid = (String) info.data()[0];
                     } else {
                         if (gui != null)
-                            uuid = ((PlayerItem) info.displayItems().get(0)).getUuid().toString();
+                            uuid = ((PlayerItem) info.displayItems().getFirst()).getUuid().toString();
                         else
                             // select-price GUI hasn't been set up
                             uuid = new UUID(0, 0).toString();
@@ -633,7 +737,7 @@ public class ActionCommands {
                         uuid = (UUID) info.data()[0];
                     } else {
                         if (gui != null)
-                            uuid = ((PlayerItem) info.displayItems().get(0)).getUuid();
+                            uuid = ((PlayerItem) info.displayItems().getFirst()).getUuid();
                         else
                             // select-price GUI hasn't been set up
                             uuid = DataManager.GLOBAL_SERVER_ID;
@@ -667,8 +771,8 @@ public class ActionCommands {
                 }
                 default -> openGUI(player, info.guiType(), info.page() - amount, info.data());
             }
-        } else if (player != null && command.equalsIgnoreCase("[offline]")) {
-            if (info.data().length > 0 && info.data()[0] instanceof String && ((String) info.data()[0]).equalsIgnoreCase("offline"))
+        } else if (info != null && command.equalsIgnoreCase("[offline]")) {
+            if (info.data().length > 0 && info.data()[0] instanceof String data && data.equalsIgnoreCase("offline"))
                 openGUI(player, info.guiType(), info.page());
             else
                 openGUI(player, info.guiType(), info.page(), "offline");
@@ -811,5 +915,18 @@ public class ActionCommands {
             return a.equalsIgnoreCase(b);
         }
         return false;
+    }
+
+    private static Sound parseSound(String sound) {
+        NamespacedKey key = NamespacedKey.fromString(sound.toLowerCase(Locale.ROOT));
+        Sound realSound = key != null ? Registry.SOUNDS.get(key) : null;
+        if (realSound == null) {
+            try {
+                realSound = Sound.valueOf(sound.toUpperCase());
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        }
+        return realSound;
     }
 }

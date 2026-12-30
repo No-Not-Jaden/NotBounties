@@ -355,8 +355,10 @@ public class DataManager {
      * @param uuid UUID of the player to remove
      */
     public static void deleteBounty(UUID uuid) {
-        ConfigOptions.getDatabases().getConfiguredDatabases().getFirst().removeBounty(uuid);
-        ActionCommands.executeBountyRemove(uuid);
+        getBountyAsync(uuid).thenAccept(bounty -> {
+            ActionCommands.executeBountyRemove(uuid, bounty);
+            ConfigOptions.getDatabases().getConfiguredDatabases().getFirst().removeBounty(uuid);
+        });
     }
 
     /**
@@ -765,7 +767,7 @@ public class DataManager {
                 // The bounty has to be replaced with the new setter amounts.
                 ConfigOptions.getDatabases().getConfiguredDatabases().getFirst().replaceBounty(originalBounty.getUUID(), updatedBounty);
             }
-            ActionCommands.executeBountyRemove(originalBounty.getUUID());
+            ActionCommands.executeBountyRemove(originalBounty.getUUID(), originalBounty);
         }
     }
 

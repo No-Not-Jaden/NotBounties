@@ -2,12 +2,9 @@ package me.jadenp.notbounties.ui.gui;
 
 import me.jadenp.notbounties.data.Bounty;
 import me.jadenp.notbounties.NotBounties;
-import me.jadenp.notbounties.features.ActionCommands;
-import me.jadenp.notbounties.features.Messages;
+import me.jadenp.notbounties.features.*;
 import me.jadenp.notbounties.features.settings.display.BountyTracker;
 import me.jadenp.notbounties.features.settings.display.map.BountyMap;
-import me.jadenp.notbounties.features.ConfigOptions;
-import me.jadenp.notbounties.features.LanguageOptions;
 import me.jadenp.notbounties.features.settings.money.NumberFormatting;
 import net.md_5.bungee.api.chat.*;
 import net.md_5.bungee.api.chat.hover.content.Text;
@@ -19,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 
 import static me.jadenp.notbounties.features.LanguageOptions.*;
@@ -60,23 +58,22 @@ public class GUIClicks {
         }
     }
 
-    public static List<String> getClickLore(Player player, boolean buyBack, double buyBackPrice) {
+    public static CompletableFuture<List<String>> getClickLore(Player player, boolean buyBack, double buyBackPrice) {
         List<String> lore = new ArrayList<>();
         boolean admin = player.hasPermission(NotBounties.getAdminPermission());
         if (admin && usingActions(ClickAction.REMOVE, false, true))
-            getListMessage("remove-bounty-lore").stream().map(str -> parse(str, player)).forEach(lore::add);
+            lore.addAll(getListMessage("remove-bounty-lore"));
         if (admin && usingActions(ClickAction.EDIT, false, true))
-            getListMessage("edit-bounty-lore").stream().map(str -> parse(str, player)).forEach(lore::add);
+            lore.addAll(getListMessage("edit-bounty-lore"));
         if (buyBack && (!admin || !usingActions(ClickAction.REMOVE, false, true))) // only add buy back if there isn't an admin remove action
-            getListMessage("buy-back-lore").stream().map(bbLore -> parse(bbLore, buyBackPrice, player)).forEach(lore::add);
+            lore.addAll(getListMessage("buy-back-lore").stream().map(bbLore -> bbLore.replace("{amount}", NumberFormatting.getCurrencyPrefix() + NumberFormatting.formatNumber(buyBackPrice) + NumberFormatting.getCurrencySuffix())).toList());
         if ((BountyMap.isGiveOwn() || player.hasPermission("notbounties.spawnposter")) && usingActions(ClickAction.POSTER, buyBack, admin))
-            getListMessage("give-poster-lore").stream().map(str -> parse(str, player)).forEach(lore::add);
+            lore.addAll(getListMessage("give-poster-lore"));
         if ((BountyTracker.isEnabled() && (BountyTracker.isGiveOwnTracker() || BountyTracker.isWriteEmptyTrackers() || admin || player.hasPermission("notbounties.spawntracker") || player.hasPermission("notbounties.tracker.writeempty")) && player.hasPermission("notbounties.tracker")) && usingActions(ClickAction.TRACKER, buyBack, admin))
-            getListMessage("give-tracker-lore").stream().map(str -> parse(str, player)).forEach(lore::add);
+            lore.addAll(getListMessage("give-tracker-lore"));
         if (usingActions(ClickAction.VIEW, buyBack, admin))
-            getListMessage("view-bounty-lore").stream().map(str -> parse(str, player)).forEach(lore::add);
-        return lore;
-
+            lore.addAll(getListMessage("view-bounty-lore"));
+        return Messages.parse(lore, MessageContext.builder().receiver(player).build());
     }
 
     private static boolean usingActions(ClickAction clickAction, boolean buyBack, boolean admin) {
@@ -143,20 +140,22 @@ public class GUIClicks {
 
     private static void runAction(Player player, Bounty bounty, String clickAction) {
         switch (getClickActionOrNone(clickAction)) {
-            case EDIT -> {
+            case EDIT:
                 if (player.hasPermission(NotBounties.getAdminPermission())) {
                     player.closeInventory();
-                    String messageText = LanguageOptions.parse(LanguageOptions.getMessage("edit-bounty-clickable").replace("{receiver}", bounty.getName()), player);
-                    TextComponent message =  Messages.getTextComponent(messageText);
-
-                    BaseComponent prefix = Messages.getTextComponent(LanguageOptions.parse(LanguageOptions.getPrefix(), player));
-                    message.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(messageText)));
-                    message.setClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().get(0) + " edit " + bounty.getName() + " "));
-                    prefix.addExtra(message);
-                    player.spigot().sendMessage(prefix);
+                    CompletableFuture<TextComponent> message =  Messages.getTextComponent(LanguageOptions.getMessage("edit-bounty-clickable"),
+                            MessageContext.builder()
+                                    .placeholder("receiver", bounty.getName())
+                                    .receiver(player)
+                                    .build());
+                    message.thenAccept(msg -> {
+                        msg.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(msg.getText())));
+                        msg.setClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/" + ConfigOptions.getPluginBountyCommands().getFirst() + " edit " + bounty.getName() + " "));
+                        NotBounties.getServerImplementation().entity(player).run(() -> player.spigot().sendMessage(msg));
+                    });
                 }
-            }
-            case REMOVE -> {
+                break;
+            case REMOVE:
                 if (player.hasPermission(NotBounties.getAdminPermission())) {
                     GUI.openGUI(player, "confirm", 1, bounty.getUUID(), 0);
                 } else if (player.getUniqueId().equals(bounty.getUUID()) && ConfigOptions.getMoney().isBuyOwn() && player.hasPermission("notbounties.buyown")) {
@@ -165,29 +164,31 @@ public class GUIClicks {
                     if (balance >= (int) (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply())) {
                         GUI.openGUI(player, "confirm", 1, bounty.getUUID(), (ConfigOptions.getMoney().getBuyOwnCostMultiply() * bounty.getTotalDisplayBounty()));
                     } else {
-                        player.sendMessage(parse(getPrefix() + getMessage("broke"), (bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()), player));
+                        Messages.send(player, getMessage("broke"), MessageContext.builder().amount(bounty.getTotalDisplayBounty() * ConfigOptions.getMoney().getBuyOwnCostMultiply()).receiver(player).build());
                     }
                 }
-            }
-            case POSTER -> {
+                break;
+            case POSTER:
                 if (BountyMap.isGiveOwn() || player.hasPermission("notbounties.spawnposter")) {
                     player.closeInventory();
                     ConfigOptions.runGUIPluginCommand(player, "poster " + bounty.getName());
                 }
-            }
-            case TRACKER -> {
+                break;
+            case TRACKER:
                 if (BountyTracker.isEnabled() && (player.hasPermission(NotBounties.getAdminPermission()) || player.hasPermission("notbounties.tracker"))) {
                     player.closeInventory();
                     ConfigOptions.runGUIPluginCommand(player, "tracker " + bounty.getName());
                 }
-            }
-            case VIEW -> GUI.openGUI(player, "view-bounty", 1, bounty.getUUID());
-            case NONE -> {
+                break;
+            case VIEW:
+                GUI.openGUI(player, "view-bounty", 1, bounty.getUUID());
+                break;
+            case NONE:
                 // run command
                 if (clickAction != null && !clickAction.isEmpty() && !clickAction.equalsIgnoreCase("none")) {
                     ActionCommands.executeCommands(player, Collections.singletonList(clickAction));
                 }
-            }
+                break;
         }
     }
 }

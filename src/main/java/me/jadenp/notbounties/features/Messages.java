@@ -23,6 +23,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,6 +32,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 import static me.jadenp.notbounties.features.settings.integrations.external_api.LocalTime.formatTime;
 
@@ -41,12 +43,11 @@ public class Messages {
     }
 
     public static void send(CommandSender sender, List<String> messages, MessageContext context) {
-        List<CompletableFuture<String>> futures = parse(messages, context);
-        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).thenAccept(v -> {
+        parse(messages, context).thenAccept(parsed -> {
             if (sender instanceof Player player) {
-                NotBounties.getServerImplementation().entity(player).run(() -> futures.forEach(s -> sender.sendMessage(s.join())));
+                NotBounties.getServerImplementation().entity(player).run(() -> parsed.forEach(sender::sendMessage));
             } else {
-                NotBounties.getServerImplementation().global().run(() -> futures.forEach(s -> sender.sendMessage(s.join())));
+                NotBounties.getServerImplementation().global().run(() -> parsed.forEach(sender::sendMessage));
             }
         });
     }
@@ -114,11 +115,12 @@ public class Messages {
 
     /**
      * Broadcast a message to the server.
+     * Players with {@link PlayerData.BroadcastSettings} set to DISABLE will not get this message.
      *
      * @param message   Message to broadcast.
      * @param operation Players to exclude from the broadcast.
      */
-    public static void broadcastMessage(String message, MessageContext context, ExcludePlayersOperation operation) {
+    public static void broadcastMessage(String message, MessageContext context, @Nullable ExcludePlayersOperation operation) {
         parse(message, context).thenAccept(parsedMessage -> NotBounties.getServerImplementation().global().run(() -> {
             Bukkit.getConsoleSender().sendMessage(parsedMessage);
             for (Player p : Bukkit.getOnlinePlayers()) {
@@ -134,8 +136,12 @@ public class Messages {
 
     }
 
-    public static List<CompletableFuture<String>> parse(List<String> messages, MessageContext context) {
-        return messages.stream().map(message -> parse(message, context)).toList();
+    public static CompletableFuture<List<String>> parse(List<String> messages, MessageContext context) {
+        List<CompletableFuture<String>> futures = new ArrayList<>();
+        for (String message : messages) {
+            futures.add(parse(message, context));
+        }
+        return CompletableFuture.supplyAsync(() -> futures.stream().map(CompletableFuture::join).toList());
     }
 
     public static CompletableFuture<String> parse(String message, MessageContext context) {
@@ -148,6 +154,10 @@ public class Messages {
 
         MessageContext safeContext = context == null ? MessageContext.builder().build() : context;
         String parsed = safeContext.isAddPrefix() ? LanguageOptions.getMessage("prefix") + message : message;
+
+        for (var entry : safeContext.getPlaceholders().entrySet()) {
+            parsed = parsed.replace("{" + entry.getKey() + "}", entry.getValue());
+        }
 
         parsed = parseConstants(parsed);
 
@@ -175,29 +185,32 @@ public class Messages {
         if (safeContext.getPlayer() != null) {
             parsed = parsePlayerName(
                     parsed,
+                    new MessagePlayers(
                     LoggedPlayers.getPlayerName(safeContext.getPlayer()),
                     LoggedPlayers.getDisplayName(safeContext.getPlayer()),
                     safeContext.getReceiver() != null ? LoggedPlayers.getPlayerName(safeContext.getReceiver()) : null,
                     safeContext.getReceiver() != null ? LoggedPlayers.getDisplayName(safeContext.getReceiver()) : null,
+                    safeContext.getKiller() != null ? LoggedPlayers.getPlayerName(safeContext.getKiller()) : null,
+                    safeContext.getKiller() != null ? LoggedPlayers.getDisplayName(safeContext.getKiller()) : null,
                     safeContext.isPlayerPrefix(), safeContext.isPlayerSuffix()
+                    )
             );
         } else {
             parsed = parsePlayerName(
                     parsed,
+                    new MessagePlayers(
                     safeContext.getPlayerUUID() != null ? LoggedPlayers.getPlayerName(safeContext.getPlayerUUID()) : null,
                     safeContext.getPlayerUUID() != null ? LoggedPlayers.getDisplayName(safeContext.getPlayerUUID()) : null,
                     safeContext.getReceiver() != null ? LoggedPlayers.getPlayerName(safeContext.getReceiver()) : null,
                     safeContext.getReceiver() != null ? LoggedPlayers.getDisplayName(safeContext.getReceiver()) : null,
+                    safeContext.getKiller() != null ? LoggedPlayers.getPlayerName(safeContext.getKiller()) : null,
+                    safeContext.getKiller() != null ? LoggedPlayers.getDisplayName(safeContext.getKiller()) : null,
                     safeContext.isPlayerPrefix(), safeContext.isPlayerSuffix()
+                    )
             );
         }
 
         parsed = parsePlayerData(parsed, safeContext.getPlayerUUID()).join();
-
-
-        for (var entry : safeContext.getPlaceholders().entrySet()) {
-            parsed = parsed.replace("{" + entry.getKey() + "}", entry.getValue());
-        }
 
         // papi parse
         if (ConfigOptions.getIntegrations().isPapiEnabled() && safeContext.isParsePapi()) {
@@ -296,19 +309,36 @@ public class Messages {
         });
     }
 
-    private static final String[] bountyPlaceholders = {"{min_expire}", "{max_expire}", "{bounty}", "{bounty_value}"};
+    private static final String[] bountyPlaceholders = {
+            "{min_expire}",
+            "{max_expire}",
+            "{bounty}",
+            "{bounty_value}",
+            "{cost}",
+            "{bounty_currency}",
+            "{bounty_item_values}",
+            "{bounty_items}"
+    };
     private static CompletableFuture<String> parseBounty(String str, UUID bountyUUID) {
         if (bountyUUID == null || Arrays.stream(bountyPlaceholders).noneMatch(str::contains)) {
             return CompletableFuture.completedFuture(str);
         }
         final String temp = str;
-        return DataManager.getBountyAsync(bountyUUID).thenApply(bounty -> {
+        return DataManager.getBountyAsync(bountyUUID).thenApplyAsync(bounty -> {
             String parsed = temp;
             if (bounty != null) {
                 parsed = parsed.replace("{min_expire}", (formatTime(BountyExpire.getLowestExpireTime(bounty), LocalTime.TimeFormat.RELATIVE)))
                         .replace("{max_expire}", (formatTime(BountyExpire.getHighestExpireTime(bounty), LocalTime.TimeFormat.RELATIVE)))
                         .replace("{bounty}", NumberFormatting.getCurrencyPrefix() + NumberFormatting.formatNumber(bounty.getTotalDisplayBounty()) + NumberFormatting.getCurrencySuffix())
-                        .replace("{bounty_value}", NumberFormatting.getValue(bounty.getTotalDisplayBounty()) );
+                        .replace("{cost}", NumberFormatting.getCurrencyPrefix() + NumberFormatting.formatNumber(bounty.getTotalDisplayBounty()) + NumberFormatting.getCurrencySuffix())
+                        .replace("{bounty_value}", NumberFormatting.getValue(bounty.getTotalDisplayBounty()) )
+                        .replace("{bounty_currency}", NumberFormatting.getValue(bounty.getTotalBounty()));
+                if (parsed.contains("{bounty_item")) {
+                    List<ItemStack> items = bounty.getTotalItemBountyAsync().join();
+                    parsed = parsed
+                            .replace("{bounty_item_values}", NumberFormatting.formatNumber(NumberFormatting.getTotalValue(items)))
+                            .replace("{bounty_items}", NumberFormatting.listItems(items, ':'));
+                }
             } else {
                 parsed = str.replace("{min_expire}", "")
                         .replace("{max_expire}", "");
@@ -327,52 +357,58 @@ public class Messages {
         return null;
     }
 
-    private static String parsePlayerName(String str, String playerName, String playerDisplayName, String receiverName, String receiverDisplayName, boolean prefix, boolean suffix) {
+    private record MessagePlayers(String playerName, String playerDisplayName, String receiverName, String receiverDisplayName, String killerName, String killerDisplayName, boolean prefix, boolean suffix) {}
+
+    private static String parsePlayerName(String str, MessagePlayers messagePlayers) {
         String nameFallback = firstNonNull(
-                playerName,
-                receiverName,
-                playerDisplayName,
-                receiverDisplayName
+                messagePlayers.playerName,
+                messagePlayers.receiverName,
+                messagePlayers.killerName,
+                messagePlayers.playerDisplayName,
+                messagePlayers.receiverDisplayName,
+                messagePlayers.killerDisplayName
         );
 
         if (nameFallback == null) {
             return str;
         }
 
-        String displayFallback = firstNonNull(
-                playerName,
-                receiverName,
-                playerDisplayName,
-                receiverDisplayName
-        );
+        String playerName = firstNonNull(messagePlayers.playerName, nameFallback);
+        String receiverName = firstNonNull(messagePlayers.receiverName, nameFallback);
+        String killerName = firstNonNull(messagePlayers.killerName, nameFallback);
 
-        playerName = firstNonNull(playerName, nameFallback);
-        receiverName = firstNonNull(receiverName, nameFallback);
-
-        playerDisplayName = firstNonNull(playerDisplayName, displayFallback);
-        receiverDisplayName = firstNonNull(receiverDisplayName, displayFallback);
+        String playerDisplayName = firstNonNull(messagePlayers.playerDisplayName, nameFallback);
+        String receiverDisplayName = firstNonNull(messagePlayers.receiverDisplayName, nameFallback);
+        String killerDisplayName = firstNonNull(messagePlayers.killerDisplayName, nameFallback);
 
         if (playerName == null || receiverName == null || playerDisplayName == null || receiverDisplayName == null) {
             // should never happen, but just in case
             return str;
         }
 
-        if (prefix) {
-            playerName = LanguageOptions.getMessage("player-prefix") + playerName;
-            playerDisplayName = LanguageOptions.getMessage("player-prefix") + playerDisplayName;
-            receiverName = LanguageOptions.getMessage("player-prefix") + receiverName;
-            receiverDisplayName = LanguageOptions.getMessage("player-prefix") + receiverDisplayName;
+        if (messagePlayers.prefix) {
+            final String prefix = LanguageOptions.getMessage("player-prefix");
+            playerName = prefix + playerName;
+            playerDisplayName = prefix + playerDisplayName;
+            receiverName = prefix + receiverName;
+            receiverDisplayName = prefix + receiverDisplayName;
+            killerName = prefix + killerName;
+            killerDisplayName = prefix + killerDisplayName;
         }
-        if (suffix) {
-            playerName = playerName + LanguageOptions.getMessage("player-suffix");
-            playerDisplayName = playerDisplayName + LanguageOptions.getMessage("player-suffix");
-            receiverName = receiverName + LanguageOptions.getMessage("player-suffix");
-            receiverDisplayName = receiverDisplayName + LanguageOptions.getMessage("player-suffix");
+        if (messagePlayers.suffix) {
+            final String suffix = LanguageOptions.getMessage("player-suffix");
+            playerName = playerName + suffix;
+            playerDisplayName = playerDisplayName + suffix;
+            receiverName = receiverName + suffix;
+            receiverDisplayName = receiverDisplayName + suffix;
+            killerName = killerName + suffix;
+            killerDisplayName = killerDisplayName + suffix;
         }
 
         return str.replace("{player}", playerName).replace("{player_displayname}", playerDisplayName)
                 .replace("{viewer}", playerName).replace("{viewer_displayname}", playerDisplayName)
-                .replace("{receiver}", receiverName).replace("{receiver_displayname}", receiverDisplayName);
+                .replace("{receiver}", receiverName).replace("{receiver_displayname}", receiverDisplayName)
+                .replace("{killer}", killerName).replace("{killer_displayname}", killerDisplayName);
 
     }
 

@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.UUID;
 
 public class MessageContext {
+    private final OfflinePlayer killer;
     private final OfflinePlayer receiver;
     private final OfflinePlayer player;
     private final UUID playerUUID;
@@ -24,6 +25,7 @@ public class MessageContext {
     private final boolean parsePapi;
 
     private MessageContext(Builder builder) {
+        this.killer = builder.killer;
         this.receiver = builder.receiver;
         this.player = builder.player;
         this.playerUUID = builder.playerUUID;
@@ -40,6 +42,10 @@ public class MessageContext {
 
     public static Builder builder() {
         return new Builder();
+    }
+
+    public OfflinePlayer getKiller() {
+        return killer;
     }
 
     public OfflinePlayer getReceiver() {
@@ -91,6 +97,7 @@ public class MessageContext {
     }
 
     public static class Builder {
+        private OfflinePlayer killer;
         private OfflinePlayer receiver;
         private OfflinePlayer player;
         private UUID playerUUID;
@@ -116,6 +123,11 @@ public class MessageContext {
 
         public Builder withPlayerSuffix(boolean playerSuffix) {
             this.playerSuffix = playerSuffix;
+            return this;
+        }
+
+        public Builder killer(OfflinePlayer killer) {
+            this.killer = killer;
             return this;
         }
 

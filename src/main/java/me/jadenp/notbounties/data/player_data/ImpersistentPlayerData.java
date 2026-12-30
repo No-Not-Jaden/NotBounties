@@ -35,6 +35,7 @@ public class ImpersistentPlayerData {
     private String playerName;
     private String displayName;
     private long displayNameLoadedAt = 0;
+    private long lastGUIClick = 0;
 
     private ImpersistentPlayerData(UUID uuid) {
         this.uuid = uuid;
@@ -124,5 +125,13 @@ public class ImpersistentPlayerData {
 
     public UUID getUuid() {
         return uuid;
+    }
+
+    public void setLastGUIClick(long lastGUIClick) {
+        this.lastGUIClick = lastGUIClick;
+    }
+
+    public long getLastGUIClick() {
+        return lastGUIClick;
     }
 }
