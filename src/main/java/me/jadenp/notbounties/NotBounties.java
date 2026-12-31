@@ -174,6 +174,7 @@ public final class NotBounties extends JavaPlugin {
 
         try {
             DataManager.loadData(this);
+            BountyOwnership.restoreReservations(getDataFolder().toPath().resolve("data").resolve("npc-claims"));
             loadConfig();
             if (ChallengeManager.isEnabled()) {
                 ChallengeManager.readChallengeData();
@@ -186,6 +187,7 @@ public final class NotBounties extends JavaPlugin {
             getLogger().severe(e.toString());
             Arrays.stream(e.getStackTrace()).forEach(stack -> getLogger().severe("       at " + stack.toString()));
             Bukkit.getPluginManager().disablePlugin(this);
+            return;
         }
 
         if (ConfigOptions.isSendBStats()) {
@@ -212,6 +214,8 @@ public final class NotBounties extends JavaPlugin {
 
         if (ConfigOptions.getIntegrations().isLuckPermsEnabled())
             LuckPermsClass.onEnable();
+
+        getServerImplementation().global().runAtFixedRate(OfflineNpcClaims::recoverPending, 40, 200);
 
         checkForUpdate(this);
 

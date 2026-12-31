@@ -129,7 +129,7 @@ public class TrickleBounties {
      * @param claimer Player who claimed the bounty.
      * @return The ratio of the bounty that should be given to the claimer.
      */
-    private static float getGivenRewardRatio(Player claimer) {
+    public static float getGivenRewardRatio(Player claimer) {
         if (BountyManager.hasBounty(claimer.getUniqueId())) {
             return givenReward;
         }

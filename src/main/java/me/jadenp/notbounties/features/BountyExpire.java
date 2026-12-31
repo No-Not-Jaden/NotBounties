@@ -5,6 +5,7 @@ import me.jadenp.notbounties.data.Bounty;
 import me.jadenp.notbounties.NotBounties;
 import me.jadenp.notbounties.data.Setter;
 import me.jadenp.notbounties.utils.BountyManager;
+import me.jadenp.notbounties.utils.BountyOwnership;
 import me.jadenp.notbounties.utils.DataManager;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
@@ -242,20 +243,11 @@ public class BountyExpire {
     private static void removeExpiredBounties(List<Bounty> bounties) {
         // go through all the bounties and remove setters if it has been more than expire time
         int expiredBounties = 0;
-        Map<Bounty, List<Setter>> settersToRemove = new HashMap<>();
+        var checked = new HashSet<UUID>();
         for (Bounty bounty : bounties) {
-            List<Setter> expired = refundExpiredBounty(bounty);
-            if (!expired.isEmpty()) {
-                expiredBounties += expired.size();
-                if (settersToRemove.containsKey(bounty)) {
-                    settersToRemove.get(bounty).addAll(expired);
-                } else {
-                    settersToRemove.put(bounty, new ArrayList<>(expired));
-                }
+            if (checked.add(bounty.getUUID())) {
+                expiredBounties += expireOwnedBounty(bounty.getUUID());
             }
-        }
-        for (Map.Entry<Bounty, List<Setter>> entry : settersToRemove.entrySet()) {
-            DataManager.removeSetters(entry.getKey(), entry.getValue());
         }
         if (expiredBounties > 0) {
             NotBounties.debugMessage("Removed " + expiredBounties + " expired bounties", false);
@@ -263,31 +255,35 @@ public class BountyExpire {
 
     }
 
+    private static int expireOwnedBounty(UUID victim) {
+        try (var lease = BountyOwnership.tryOrdinary(victim)) {
+            if (lease == null) {
+                return 0;
+            }
+            Bounty bounty = BountyManager.getBounty(victim);
+            if (bounty == null) {
+                return 0;
+            }
+            List<Setter> expired = getExpiredSetters(bounty);
+            DataManager.removeSetters(bounty, expired);
+            for (Setter setter : expired) {
+                if (!setter.getUuid().equals(DataManager.GLOBAL_SERVER_ID)) {
+                    scheduleRefund(victim, setter);
+                }
+            }
+            return expired.size();
+        }
+    }
+
     /**
-     * Refund bounty setters that have expired.
-     * @param bounty Bounty to refund setters for.
-     * @return The list of setters that were refunded.
+     * Find expired setters and schedule the next check if it falls before the periodic scan.
      */
-    private static List<Setter> refundExpiredBounty(Bounty bounty) {
+    private static List<Setter> getExpiredSetters(Bounty bounty) {
         List<Setter> expired = new ArrayList<>();
         long minExpireTime = NON_EXPIRING_MILLIS;
         for (Setter setter : bounty.getSetters()) {
             long expireTime = getExpireTime(bounty, setter);
             if (expireTime <= 0) {
-                if (!setter.getUuid().equals(DataManager.GLOBAL_SERVER_ID)) {
-                    // check if setter is online
-                    NotBounties.getServerImplementation().global().run(task -> {
-                        Player player = Bukkit.getPlayer(setter.getUuid());
-                        if (player != null) {
-                            player.sendMessage(parse(getPrefix() + getMessage("expired-bounty"), setter.getDisplayAmount(), Bukkit.getOfflinePlayer(bounty.getUUID())));
-                        }
-                        if (rewardReceiver) {
-                            refundPlayer(bounty.getUUID(), setter.getAmount(), setter.getItems(), null);
-                        } else {
-                            refundSetter(setter, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-expire"), Bukkit.getOfflinePlayer(bounty.getUUID())));
-                        }
-                    });
-                }
                 expired.add(setter);
             } else if (expireTime <= EXPIRATION_CHECK_INTERVAL_MS) {
                 minExpireTime = Math.min(minExpireTime, expireTime);
@@ -296,15 +292,24 @@ public class BountyExpire {
         if (minExpireTime < NON_EXPIRING_MILLIS) {
             // a setter in this bounty will expire soon
             final UUID bountyUUID = bounty.getUUID();
-            NotBounties.getServerImplementation().async().runDelayed(() -> {
-                Bounty futureBounty = BountyManager.getBounty(bountyUUID);
-                if (futureBounty != null) {
-                    List<Setter> setters = refundExpiredBounty(futureBounty);
-                    DataManager.removeSetters(futureBounty, setters);
-                }
-            }, minExpireTime / 50 + 2);
+            NotBounties.getServerImplementation().async().runDelayed(() -> expireOwnedBounty(bountyUUID), minExpireTime / 50 + 2);
         }
         return expired;
+    }
+
+    private static void scheduleRefund(UUID victim, Setter setter) {
+        NotBounties.getServerImplementation().global().run(task -> {
+            var receiver = Bukkit.getOfflinePlayer(victim);
+            Player player = Bukkit.getPlayer(setter.getUuid());
+            if (player != null) {
+                player.sendMessage(parse(getPrefix() + getMessage("expired-bounty"), setter.getDisplayAmount(), receiver));
+            }
+            if (rewardReceiver) {
+                refundPlayer(victim, setter.getAmount(), setter.getItems(), null);
+            } else {
+                refundSetter(setter, LanguageOptions.parse(LanguageOptions.getMessage("refund-reason-expire"), receiver));
+            }
+        });
     }
 
     public static synchronized void removeExpiredBounties() {

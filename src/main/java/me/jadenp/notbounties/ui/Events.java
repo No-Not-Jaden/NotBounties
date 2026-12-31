@@ -13,6 +13,7 @@ import me.jadenp.notbounties.features.settings.display.map.BountyBoard;
 import me.jadenp.notbounties.features.settings.immunity.ImmunityManager;
 import me.jadenp.notbounties.features.settings.money.NumberFormatting;
 import me.jadenp.notbounties.utils.BountyManager;
+import me.jadenp.notbounties.utils.BountyOwnership;
 import me.jadenp.notbounties.utils.DataManager;
 import me.jadenp.notbounties.utils.LoggedPlayers;
 import me.jadenp.notbounties.features.settings.auto_bounties.TrickleBounties;
@@ -98,13 +99,18 @@ public class Events implements Listener {
             if (event.getEntity().getKiller() == null) {
                 // natural death
                 NotBounties.debugMessage("Natural death for " + player.getName(), false);
-                Bounty currentBounty = BountyManager.getBounty(player.getUniqueId());
-                if (currentBounty != null) {
-                    Bounty lostBounty = TrickleBounties.getLostBounty(currentBounty);
-                    List<Setter> removedSetters = new LinkedList<>(lostBounty.getSetters());
-                    if (!removedSetters.isEmpty()) {
-                        player.sendMessage(parse(LanguageOptions.getPrefix() + LanguageOptions.getMessage("natural-death"), lostBounty.getTotalBounty(), player));
-                        DataManager.removeSetters(currentBounty, removedSetters);
+                try (var lease = BountyOwnership.tryOrdinary(player.getUniqueId())) {
+                    if (lease == null) {
+                        return;
+                    }
+                    Bounty currentBounty = BountyManager.getBounty(player.getUniqueId());
+                    if (currentBounty != null) {
+                        Bounty lostBounty = TrickleBounties.getLostBounty(currentBounty);
+                        List<Setter> removedSetters = new LinkedList<>(lostBounty.getSetters());
+                        if (!removedSetters.isEmpty()) {
+                            player.sendMessage(parse(LanguageOptions.getPrefix() + LanguageOptions.getMessage("natural-death"), lostBounty.getTotalBounty(), player));
+                            DataManager.removeSetters(currentBounty, removedSetters);
+                        }
                     }
                 }
             } else {

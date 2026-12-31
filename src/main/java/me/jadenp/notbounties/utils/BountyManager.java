@@ -242,6 +242,14 @@ public class BountyManager {
 
 
     public static void removeBounty(UUID uuid) {
+        try (var lease = BountyOwnership.tryOrdinary(uuid)) {
+            if (lease != null) {
+                removeOwnedBounty(uuid);
+            }
+        }
+    }
+
+    private static void removeOwnedBounty(UUID uuid) {
         BountyTracker.stopTracking(uuid);
         for (Player player : Bukkit.getOnlinePlayers()) {
             BountyTracker.removeTracker(player);
@@ -257,10 +265,13 @@ public class BountyManager {
 
 
     public static boolean editBounty(@NotNull Bounty bounty, @Nullable UUID setterUUID, double change) {
-        // remove particle if bounty reduced under threshold
-        BigBounty.bigBountyCheck(bounty, change);
-        return DataManager.editBounty(bounty, setterUUID, change) != null;
-
+        try (var lease = BountyOwnership.tryOrdinary(bounty.getUUID())) {
+            if (lease == null) {
+                return false;
+            }
+            BigBounty.bigBountyCheck(bounty, change);
+            return DataManager.editBounty(bounty, setterUUID, change) != null;
+        }
     }
 
     public static void checkDelayedBountyClaim() {
@@ -309,6 +320,14 @@ public class BountyManager {
      * @param killer Player who committed the murder.
      */
     private static void tryStealBounty(@NotNull Player player, @NotNull Player killer) {
+        try (var lease = BountyOwnership.tryOrdinary(killer.getUniqueId())) {
+            if (lease != null) {
+                stealOwnedBounty(player, killer);
+            }
+        }
+    }
+
+    private static void stealOwnedBounty(@NotNull Player player, @NotNull Player killer) {
         if (ConfigOptions.isStealBounties() && hasBounty(killer.getUniqueId())) {
             Bounty bounty = getBounty(killer.getUniqueId());
             assert bounty != null;
@@ -364,6 +383,14 @@ public class BountyManager {
      * @param forceEditDrops Whether the player's inventory should be forcibly edited after the drops are modified.
      */
     public static void claimBounty(@NotNull Player player, Player killer, List<ItemStack> drops, boolean forceEditDrops, double deathTax) {
+        try (var lease = BountyOwnership.tryOrdinary(player.getUniqueId())) {
+            if (lease != null) {
+                claimOwnedBounty(player, killer, drops, forceEditDrops, deathTax);
+            }
+        }
+    }
+
+    private static void claimOwnedBounty(Player player, Player killer, List<ItemStack> drops, boolean forceEditDrops, double deathTax) {
         NotBounties.debugMessage("Received a bounty claim request.", false);
         if (ProxyDatabase.isWaitingForConnectionData()) {
             NotBounties.debugMessage("A bounty claim request was received, but the proxy database is still syncing data. Delaying request.", false);

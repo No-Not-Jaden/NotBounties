@@ -27,9 +27,11 @@ import org.bukkit.Location;
 import org.bukkit.plugin.Plugin;
 
 import java.io.*;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.*;
 
 public class SaveManager {
@@ -93,6 +95,96 @@ public class SaveManager {
      * @throws IOException If an error occurs while writing to the file.
      */
     private static synchronized void saveBounties(File dataDirectory) throws IOException {
+        writeBounties(dataDirectory, DataManager.getLocalBounties(), false);
+    }
+
+    /** Called after claim eligibility and cancellation checks, with exclusive ownership of the bounty. */
+    static synchronized OfflineClaimJournal.Reservation reserveOfflineClaim(File dataDirectory,
+            OfflineClaimJournal journal, OfflineBountySelection.Candidate candidate) throws IOException {
+        BountyOwnership.requireSettlement(candidate.victim());
+        var existing = journal.find(candidate.deathId());
+        if (existing.isPresent()) {
+            var record = journal.reserve(candidate);
+            if (record.phase() != OfflineClaimJournal.Phase.CONSUMED) {
+                BountyOwnership.setReserved(candidate.victim(), true);
+            }
+            return record;
+        }
+        synchronized (DataManager.getLocalData()) {
+            persistOfflineClaimInputs(dataDirectory, candidate);
+            var record = journal.reserve(candidate);
+            BountyOwnership.setReserved(candidate.victim(), true);
+            return record;
+        }
+    }
+
+    static synchronized void persistOfflineClaimInputs(File dataDirectory, OfflineBountySelection.Candidate candidate)
+            throws IOException {
+        BountyOwnership.requireSettlement(candidate.victim());
+        synchronized (DataManager.getLocalData()) {
+            var current = requireLocalBounty(candidate.victim());
+            if (current == null || OfflineBountySelection.planConsumption(candidate, List.copyOf(current.getSetters())).alreadyConsumed()) {
+                throw new IllegalStateException("Reserved bounty entries are no longer available");
+            }
+            writeBounties(dataDirectory, DataManager.getLocalBounties(), true);
+        }
+    }
+
+    /** Called by settlement while it holds exclusive ownership of the victim's bounty. */
+    static synchronized void consumeOfflineClaim(File dataDirectory, OfflineClaimJournal journal, UUID deathId)
+            throws IOException {
+        var claim = journal.find(deathId).orElseThrow(() -> new IllegalArgumentException("Unknown NPC death"));
+        BountyOwnership.requireSettlement(claim.candidate().victim());
+        if (claim.phase() == OfflineClaimJournal.Phase.CONSUMED) {
+            return;
+        }
+        if (claim.phase() != OfflineClaimJournal.Phase.CREDITED) {
+            throw new IllegalStateException("Offline bounty consumption requires a credited local claim");
+        }
+        var candidate = claim.candidate();
+        UUID victim = candidate.victim();
+        var local = DataManager.getLocalData();
+        synchronized (local) {
+            writeOfflineRemainder(dataDirectory, candidate);
+        }
+        journal.recordConsumption(deathId);
+        BountyOwnership.setReserved(victim, false);
+    }
+
+    private static void writeOfflineRemainder(File dataDirectory, OfflineBountySelection.Candidate candidate)
+            throws IOException {
+        UUID victim = candidate.victim();
+        var current = requireLocalBounty(victim);
+        var plan = OfflineBountySelection.planConsumption(candidate,
+                current == null ? List.of() : List.copyOf(current.getSetters()));
+        Bounty replacement = current;
+        if (!plan.alreadyConsumed()) {
+            replacement = plan.remaining().isEmpty() ? null
+                    : new Bounty(victim, new ArrayList<>(plan.remaining()), current.getName(), current.getServerID());
+        }
+        var snapshot = new ArrayList<>(DataManager.getLocalBounties());
+        snapshot.removeIf(bounty -> bounty.getUUID().equals(victim));
+        if (replacement != null) {
+            snapshot.add(replacement);
+        }
+        writeBounties(dataDirectory, snapshot, true);
+        if (!plan.alreadyConsumed()) {
+            DataManager.getLocalData().replaceBounty(victim, replacement);
+        }
+    }
+
+    private static Bounty requireLocalBounty(UUID victim) {
+        if (!DataManager.getDatabases().isEmpty()) {
+            throw new IllegalStateException("Offline claims require the local bounty store");
+        }
+        var current = DataManager.getLocalData().getBounty(victim);
+        if (current != null && !Objects.equals(current.getServerID(), DataManager.getDatabaseServerID(false))) {
+            throw new IllegalStateException("Offline claim cannot use a bounty owned by another store");
+        }
+        return current;
+    }
+
+    private static void writeBounties(File dataDirectory, Collection<Bounty> bounties, boolean flush) throws IOException {
         File bountiesFile = new File(dataDirectory, "bounties.json");
         File tempFile = new File(dataDirectory, "bounties.json.tmp");
 
@@ -101,8 +193,6 @@ public class SaveManager {
             writer.beginArray();
 
             BountyTypeAdapter adapter = new BountyTypeAdapter();
-            Set<Bounty> bounties = DataManager.getLocalBounties();
-
             NotBounties.debugMessage("Saving " + bounties.size() + " bounties.", false);
 
             for (Bounty bounty : bounties) {
@@ -110,6 +200,12 @@ public class SaveManager {
             }
 
             writer.endArray();
+        }
+
+        if (flush) {
+            try (var channel = FileChannel.open(tempFile.toPath(), StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
         }
 
         Files.move(

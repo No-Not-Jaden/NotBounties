@@ -108,7 +108,7 @@ public class LocalData extends NotBountiesDatabase {
     }
 
     @Override
-    public Bounty addBounty(@NotNull Bounty bounty) {
+    public synchronized Bounty addBounty(@NotNull Bounty bounty) {
         Bounty prevBounty = getBounty(bounty.getUUID());
         if (prevBounty == null) {
             // insert a new bounty for this player
